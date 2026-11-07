@@ -1,0 +1,54 @@
+# dataset: excitable-compressed
+# examples: 384
+# inputs: 9
+# outputs: 3
+# strategy: circuit
+# required-instructions: 44
+# run with: --instructions 44 --assume <this-file>
+T0: XOR(1, 1)
+T1: XOR(I0, I2)
+T2: AND(I0, I2)
+T3: XOR(I1, I3)
+T4: XOR(T2, T3)
+T5: AND(I1, I3)
+T6: AND(T2, T3)
+T7: OR(T5, T6)
+T8: XOR(I4, T1)
+T9: AND(I4, T1)
+T10: XOR(I5, T4)
+T11: XOR(T9, T10)
+T12: AND(I5, T4)
+T13: AND(T9, T10)
+T14: OR(T12, T13)
+T15: XOR(T7, T14)
+T16: AND(T7, T14)
+T17: OR(T8, T11)
+T18: OR(T15, T17)
+T19: OR(T16, T18)
+T20: XOR(1, I6)
+T21: XOR(1, I7)
+T22: XOR(1, I8)
+T23: AND(T20, T21)
+T24: AND(T22, T23)
+T25: AND(T19, T24)
+T26: AND(I6, T21)
+T27: AND(T22, T26)
+T28: AND(I7, T20)
+T29: AND(T22, T28)
+T30: AND(I6, I7)
+T31: AND(T22, T30)
+T32: AND(I8, T23)
+T33: AND(I8, T26)
+T34: AND(I8, T28)
+T35: OR(T25, T29)
+T36: OR(T32, T35)
+T37: OR(T34, T36)
+T38: OR(T27, T29)
+T39: OR(T33, T38)
+T40: OR(T34, T39)
+T41: OR(T31, T32)
+T42: OR(T33, T41)
+T43: OR(T34, T42)
+OUT0: T37
+OUT1: T40
+OUT2: T43

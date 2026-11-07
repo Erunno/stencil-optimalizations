@@ -1,6 +1,7 @@
 .cache/
 build/
 build-stable/
+build-cpu/
 upload.sh
 repl.sh
 benchmark.sh
