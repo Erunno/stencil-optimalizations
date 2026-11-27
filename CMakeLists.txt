@@ -1,10 +1,21 @@
 cmake_minimum_required(VERSION 3.21)
 project(stencil_bench LANGUAGES CXX)
 
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(STENCIL_BUILD_BENCH "Build stencil_bench with the kernels generated from solver programs" ON)
+option(STENCIL_BUILD_LEGACY "Build stencils, the original Game of Life experiment runner (requires CUDA)" OFF)
+
+if(STENCIL_BUILD_LEGACY)
+  add_subdirectory(src)
+endif()
+if(NOT STENCIL_BUILD_BENCH)
+  return()
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 include(CheckLanguage)
 check_language(CUDA)
