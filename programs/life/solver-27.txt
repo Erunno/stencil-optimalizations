@@ -1,0 +1,34 @@
+# dataset: life
+# examples: 512
+# inputs: 9
+# outputs: 1
+# required-instructions: 27
+# run with: --instructions 27 --assume <this-file>
+T0: AND(I7, I8)
+T1: XOR(I5, I6)
+T2: XOR(I7, I8)
+T3: AND(T1, T2)
+T4: XOR(T0, T3)
+T5: AND(I5, I6)
+T6: OR(T4, T5)
+T7: XOR(I1, I2)
+T8: XOR(I3, I4)
+T9: XOR(T7, T8)
+T10: XOR(T1, T2)
+T11: AND(T9, T10)
+T12: AND(T7, T8)
+T13: OR(T11, T12)
+T14: AND(I3, I4)
+T15: AND(I1, I2)
+T16: OR(T14, T15)
+T17: OR(T13, T16)
+T18: XOR(T6, T17)
+T19: XOR(T10, T9)
+T20: OR(I0, T19)
+T21: XOR(T14, T15)
+T22: XOR(T5, T21)
+T23: XOR(T4, T22)
+T24: XOR(T13, T23)
+T25: AND(T20, T24)
+T26: AND(T18, T25)
+OUT0: T26

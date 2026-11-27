@@ -1,0 +1,18 @@
+# dataset: excitable-compressed
+# instructions: 12
+# shortened from circuit.txt by sat_synth_cpp --post-process
+T0: OR(I0, I2)
+T1: OR(I4, I5)
+T2: XOR(I6, I7)
+T3: AND(I6, I7)
+T4: OR(I3, T0)
+T5: XOR(I8, T3)
+T6: OR(T1, T4)
+T7: OR(I6, T6)
+T8: OR(I1, T7)
+T9: OR(I7, T8)
+T10: OR(I8, T9)
+T11: XOR(I6, T10)
+OUT0: T11
+OUT1: T2
+OUT2: T5

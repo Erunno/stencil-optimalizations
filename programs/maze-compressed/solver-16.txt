@@ -1,0 +1,24 @@
+# dataset: maze-compressed
+# examples: 96
+# inputs: 7
+# outputs: 1
+# strategy: circuit
+# required-instructions: 16
+# run with: --instructions 16 --assume <this-file>
+T0: XOR(I2, I0)
+T1: AND(I4, T0)
+T2: AND(I0, I2)
+T3: XOR(I3, I1)
+T4: XOR(I5, T3)
+T5: XOR(T2, T4)
+T6: OR(T1, T5)
+T7: XOR(I1, I5)
+T8: AND(T3, T7)
+T9: XOR(T8, I1)
+T10: AND(T6, T9)
+T11: XOR(1, T10)
+T12: XOR(I4, T0)
+T13: AND(T5, T12)
+T14: OR(I6, T13)
+T15: AND(T11, T14)
+OUT0: T15

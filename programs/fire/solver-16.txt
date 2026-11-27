@@ -1,0 +1,25 @@
+# dataset: fire
+# examples: 1024
+# inputs: 10
+# outputs: 2
+# strategy: circuit
+# required-instructions: 24
+# run with: --instructions 24 --assume <this-file>
+T0: OR(I0, I1)
+T1: XOR(1, I2)
+T2: AND(I3, T1)
+T3: XOR(I5, I4)
+T4: AND(I5, T3)
+T5: OR(T2, T4)
+T6: XOR(I0, I8)
+T7: AND(I9, T6)
+T8: XOR(I7, I6)
+T9: AND(I7, T8)
+T10: OR(T7, T9)
+T11: OR(T5, T10)
+T12: XOR(T11, I1)
+T13: AND(I0, T12)
+T14: XOR(T0, T13)
+T15: XOR(T13, I1)
+OUT0: T14
+OUT1: T15

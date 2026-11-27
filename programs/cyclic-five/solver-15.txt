@@ -1,0 +1,21 @@
+# dataset: cyclic-compressed (5 states)
+# instructions: 15
+# shortened from circuit.txt by sat_synth_cpp --post-process
+T0: OR(I0, I1)
+T1: XOR(I2, I3)
+T2: OR(I4, I5)
+T3: XOR(I6, I7)
+T4: XOR(I6, I8)
+T5: OR(T0, T1)
+T6: AND(I7, T4)
+T7: OR(T2, T5)
+T8: XOR(T4, T7)
+T9: AND(T6, T7)
+T10: AND(I8, T8)
+T11: XOR(T8, T10)
+T12: XOR(T9, T10)
+T13: AND(I6, T11)
+T14: XOR(T3, T13)
+OUT0: T11
+OUT1: T14
+OUT2: T12
