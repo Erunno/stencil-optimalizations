@@ -1,79 +1,109 @@
 # Cellular Automaton Benchmarks
 
-This project compares scalar, bit-packed, and CUDA implementations of Life/GoL, Maze, Brian, Fire, Wire, Excitable, and Cyclic cellular automata. Saved `sat_synth_cpp` programs are verified and compiled into selectable implementations; the simulator build does not run the solver.
+This repository holds two benchmark programs:
+
+- `stencil_bench` compares scalar, bit-packed CPU, and bit-packed CUDA implementations of the Life/GoL, Maze, Brian, Fire, Wire, Excitable, and Cyclic cellular automata. Its bit-packed kernels are generated from boolean programs found by the [`sat_synth_cpp`](https://github.com/jiriklepl/SAT-network) solver. Most of this document is about it.
+- `stencils` is the original collection of Game of Life experiments (tiling, temporal blocking, warp exchange, AN5D, and related work). See [The Game of Life experiment runner](#the-game-of-life-experiment-runner).
 
 ## Build
 
-Build the host generator in the parent solver project first:
+`stencil_bench` needs the solver project only for its host generator, `sat_synth_codegen`, which verifies every program against the specification of its automaton and emits the kernel body. The solver itself does not run during the build. Build the generator in the solver project first:
 
 ```sh
 cmake --preset release
 cmake --build --preset release --target sat_synth_codegen -j2
 ```
 
-From the parent directory, configure and build the simulator:
+Then configure and build this project:
 
 ```sh
-cmake -S stencil-optimalizations -B stencil-optimalizations/build -DCMAKE_BUILD_TYPE=Release
-cmake --build stencil-optimalizations/build -j2
-ctest --test-dir stencil-optimalizations/build --output-on-failure
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j2
+ctest --test-dir build --output-on-failure
 ```
 
-CUDA is enabled automatically when a CUDA compiler is found. Set `-DSTENCIL_ENABLE_CUDA=OFF` for a host-only build or `-DSTENCIL_ENABLE_CUDA=ON` to require CUDA. CUDA builds need a toolkit supporting C++20 and a compatible host compiler. The LUT3 implementation requires compute capability 5.0 or later. Set `CMAKE_CUDA_ARCHITECTURES` for the target GPU when necessary.
+The generator and the dataset specifications are looked up in `build/release` and `cpp/datasets` of the parent directory (this repository as a submodule of the solver) and of a sibling `SAT-network` checkout. Set `SAT_SYNTH_CODEGEN` and `SAT_SYNTH_DATASET_DIR` when they are elsewhere, and `STENCIL_PROGRAM_DIR` to use another set of programs.
 
-The standalone project defaults to the sibling solver's `build/release/sat_synth_codegen` and `cpp/datasets` directories. Override `SAT_SYNTH_CODEGEN`, `SAT_SYNTH_DATASET_DIR`, or `STENCIL_PROGRAM_DIR` in CMake when those paths differ. GPU tests are skipped when the CUDA build has no available device.
+CUDA is enabled automatically when a CUDA compiler is found. Set `-DSTENCIL_ENABLE_CUDA=OFF` for a host-only build or `-DSTENCIL_ENABLE_CUDA=ON` to require CUDA. CUDA builds need a toolkit supporting C++20 and a compatible host compiler; set `CMAKE_CUDA_ARCHITECTURES` for the target GPU when necessary. GPU tests are skipped when there is no device. The CPU implementations are compiled with `-march=native`, which `-DSTENCIL_NATIVE=OFF` turns off.
 
 ## Benchmark
 
-List compiled implementations:
+List the compiled implementations:
 
 ```sh
-./stencil-optimalizations/build/stencil_bench --list
+./build/stencil_bench --list
 ```
 
-Compare several generated Life programs on the CPU:
+Compare several Life programs on the CPU:
 
 ```sh
-./stencil-optimalizations/build/stencil_bench --rule life --width 257 --height 33 \
-  --iterations 20 --warmup 1 --runs 3 --seed 23 --boundary wrap --validate \
-  --impl cpu --impl cpu-packed32:gol/solver --impl cpu-packed64:gol/circuit \
-  --impl cpu-packed32:life/circuit --csv results.csv
+./build/stencil_bench --rule life --width 4096 --height 4096 --iterations 20 --warmup 1 --runs 3 \
+  --boundary wrap --validate --impl cpu --impl cpu-packed64:gol/circuit --impl cpu-packed64:gol/solver \
+  --impl cpu-packed64:life/solver-27 --csv results.csv
 ```
 
-With a CUDA build, compare the simple kernel, the handwritten LUT3 warp-exchange kernel, and generated programs:
+With a CUDA build, compare the per-cell kernel, both layouts of a solver program, and the handwritten LUT3 program:
 
 ```sh
-./stencil-optimalizations/build/stencil_bench --rule life --width 1024 --height 256 \
-  --iterations 20 --warmup 1 --runs 3 --seed 23 --boundary wrap --validate \
-  --impl cuda-naive --impl cuda-lut3-32 --impl cuda-packed32:gol/solver \
-  --impl cuda-packed32:gol/circuit --csv results.csv
+./build/stencil_bench --rule life --width 8192 --height 8192 --iterations 100 --warmup 2 --runs 5 \
+  --boundary wrap --impl cuda-naive --impl cuda-packed64:gol/solver --impl cuda-warp64:gol/solver \
+  --impl cuda-packed64:handwritten/gol-lut3
 ```
 
-For example, Fire's raw and compressed circuits can be compared with `--rule fire --impl cpu --impl cpu-packed32:fire/circuit --impl cpu-packed32:fire-compressed/circuit`. A non-default Cyclic state count can be selected with `--rule cyclic --states 5 --impl cpu --impl cpu-packed32:cyclic-five/circuit`.
+A non-default state count of Excitable or Cyclic is selected with `--states`, for example `--rule cyclic --states 5 --impl cpu-packed32:cyclic-five/solver-15`.
 
-`--impl` can be repeated. The baseline `cpu` and, when available, `cuda-naive` support every listed rule. Generated implementations have names `cpu-packed32:<group>/<program>`, `cpu-packed64:<group>/<program>`, `cuda-packed32:<group>/<program>`, and `cuda-packed64:<group>/<program>`. `cuda-lut3-32` and `cuda-lut3-64` implement Life. Generated compressed Life programs use the same warp-exchange layout as the LUT3 implementation; other generated rules use a packed CUDA kernel.
+`--impl` can be repeated; all implementations of a comparison must implement the selected automaton and state count. `--boundary zero` treats the cells outside of the grid as state 0, and `--boundary wrap` wraps both axes. The grid can have any size, including partial words. Without a grid file, `--seed` initializes the grid with uniformly random states. `--grid-file PATH` reads exactly `width * height` whitespace-separated states in row-major order instead. `--validate` compares the result of every run with the scalar CPU rule and exits with an error at the first mismatch, which takes a while for large grids.
 
-All implementations in a comparison must use the same automaton and state count. Grid dimensions can include partial packed words. `--boundary zero` treats outside cells as state 0; `--boundary wrap` wraps both axes. With no grid file, `--seed` initializes valid states deterministically. Alternatively, `--grid-file PATH` reads exactly `width * height` whitespace-separated integer states in row-major order. `--validate` compares every run against the independent CPU rule and exits nonzero at the first mismatch.
+Each warmup and measurement run starts from the same grid. CPU times are taken with a steady wall clock, and GPU times with CUDA events around the kernel launches. Allocation, packing, transfers, unpacking, and validation are not measured. The summary reports the mean and the median time, the median time per iteration and per cell update (in picoseconds, the unit of Cellato's reports), and the speedup over the first implementation with the same kind of timer. The CSV file holds every measurement with its rule, grid, boundary, seed, implementation, compiler, and device.
 
-Each warmup and measurement starts from the same initial grid. CPU timings use a steady wall clock; GPU timings use CUDA events around the iteration kernels. Allocation, packing, transfers, unpacking, and validation are outside the timed interval. The summary reports mean and median elapsed time, median time per iteration, and speedup relative to the first implementation with the same timer type. CSV output contains each measurement and its rule, grid, boundary, seed, implementation, compiler, and device metadata.
+### Implementations
+
+| Name | Description |
+| --- | --- |
+| `cpu` | The scalar rule, one cell at a time. Supports every rule and serves as the reference. |
+| `cuda-naive` | The same scalar rule with one thread per cell. |
+| `cpu-packed{32,64}:<program>` | Bit planes in 32-bit or 64-bit words on one core. The loop over the words of a row is vectorized by the compiler. |
+| `cuda-packed{32,64}:<program>` | Bit planes with one thread per word. A thread loads the words around its own. |
+| `cuda-warp{32,64}:<program>` | Bit planes with one thread per word, in which a thread loads only its own column of words and receives the neighbor counts of the adjacent columns from the adjacent threads of its warp. Offered for the programs that take neighbor counts, except Cyclic. |
+
+`<program>` is `<group>/<file>` for a program of the program directory. `handwritten/gol-lut3` is a Life program written directly as six three-input lookup tables (`lop3` instructions). The compiler fuses the gates of the other programs into such instructions by itself, so it only serves as a reference.
+
+All bit-plane kernels share one description of a kernel (a *variant*: the program, how its inputs are derived from the neighborhood, and the rule), see `include/stencil/packed.hpp`. The implementations register themselves in `src/cpu.cpp` and `src/cuda.cu`, and the benchmark and the tests take them from there.
 
 ## Add Programs
 
-Each subdirectory of `programs/` contains a `rule.json` identifying one built-in dataset and its state count, plus any number of program-format `.txt` files. For example:
+Each subdirectory of `programs/` is a group. Its `rule.json` names one of the solver's datasets and the state count, and every `.txt` file next to it is a program in the solver's format:
 
 ```json
 {"dataset": "cyclic-compressed", "states": 5}
 ```
 
-Every file becomes an implementation named after its group and file stem. Group and file names may contain letters, digits, underscores, and hyphens. For example, another GoL solver result can be generated directly into the existing group:
+Every file becomes the implementations named after its group and file stem. Group and file names may contain letters, digits, underscores, and hyphens. For example, another solver result for GoL is added to the existing group with
 
 ```sh
-./build/release/sat_synth_cpp --dataset gol --cegis --seed 7 > stencil-optimalizations/programs/gol/seed7.txt
-cmake --build stencil-optimalizations/build -j2
+build/release/sat_synth_cpp --dataset gol --cegis --seed 7 > programs/gol/seed7.txt
 ```
 
-Adding or removing files triggers CMake discovery automatically. The generator rejects malformed programs, incorrect dataset matches, invalid state counts, and incomplete or unverified circuits. It verifies small complete datasets exhaustively and uses the solver's symbolic verifier for larger quantified datasets. Different instruction counts are allowed.
+and the next build picks it up. To shorten an existing program instead, pass it to the solver's post-processor:
 
-Raw and compressed dataset names follow the solver's built-in specifications. For Excitable and Cyclic, the group state count must match the configuration used to synthesize the program. Arbitrary custom dataset mappings, the partial `gol1`/`gol2` subcircuits, Fluid, Traffic, and Critters are not currently supported.
+```sh
+build/release/sat_synth_cpp --dataset excitable-compressed --instructions 44 \
+  --assume programs/excitable-compressed/circuit.txt --post-process > programs/excitable-compressed/shorter.txt
+```
 
-The generated functions preserve the solver's AND/XOR/OR structure on whole bit planes. The compiler may fuse operations into LUT3 instructions, but the generator does not promise a particular instruction sequence. The handwritten LUT3 variant is kept separately for comparison.
+The generator rejects malformed programs, incorrect dataset matches, invalid state counts, and programs that do not compute the dataset. It checks small datasets exhaustively and larger quantified ones with the solver's symbolic verifier.
+
+The datasets come in two kinds. The plain ones (`life`, `maze`, `brian`, `wire`, `excitable`, `cyclic`, and `fire` with its four-cell neighborhood) take the bit planes of the neighboring cells as inputs. The compressed ones (`gol` and `*-compressed`) take, for each of the three columns of the neighborhood, the number of neighbors in the state that the rule looks for, and the kernel counts these before it runs the program. For Excitable and Cyclic, the state count of the group must be the one that the program was synthesized for. Custom dataset mappings, the partial `gol1`/`gol2` subcircuits, Fluid, Traffic, and Critters are not supported.
+
+The bundled programs named `circuit` are gate networks constructed by the solver project without a search, and the ones named `solver-<instructions>` (and `gol/solver`) are results of the solver and its post-processor. `gol/human` is the solver project's `gol-human.txt`.
+
+## The Game of Life experiment runner
+
+`stencils`, the original experiment runner of this repository, is built separately. It requires CUDA and fetches `cxxopts`:
+
+```sh
+./compile.sh                # configures with -DSTENCIL_BUILD_LEGACY=ON -DSTENCIL_BUILD_BENCH=OFF and builds build/src/stencils
+./run.sh                    # builds and runs gol-run-with-defaults.sh
+```
+
+Its sources are `src/main.cpp` and the `algorithms`, `infrastructure`, and `debug_utils` directories under `src/`; the options are documented in `gol-run-with-defaults.sh`. Both programs can be built into one build directory by turning both `STENCIL_BUILD_LEGACY` and `STENCIL_BUILD_BENCH` on.
