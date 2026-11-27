@@ -9,14 +9,40 @@
 #include <string_view>
 #include <vector>
 
+// Bit-plane kernels: every word holds one bit of the state of `word_bits` horizontally adjacent cells ("lanes"), and
+// a straight-line boolean program computes the next state of all the lanes of a word at once.
+//
+// A kernel is described by a variant type with these members:
+//   Program   the boolean program: input_count, output_count and evaluate<Word>(const Word *inputs, Word *outputs)
+//   name      the name of the variant
+//   encoding  how the inputs of the program are derived from the neighborhood of a cell
+//   rule      the automaton that the program implements
+
 namespace stencil {
 
-enum class InputEncoding { moore, von_neumann, compressed_moore, compressed_fire };
+// The encodings mirror the dataset families of the solver. A state takes state_bits() inputs, lowest bit first.
+// The compressed encodings count the neighbors in the target state of the rule, see target_planes().
+enum class InputEncoding {
+    moore,             // the nine cells, in the order of next_cell()
+    von_neumann,       // the center and the cells above, left, right and below it
+    compressed_moore,  // 2-bit counts for the left, the middle and the right column, then the center
+    compressed_fire,   // 1-bit left, 2-bit vertical and 1-bit right count, then the center
+};
 
 STENCIL_HOST_DEVICE constexpr int state_bits(std::uint32_t states) {
     int bits = 0;
     for (auto value = states - 1; value != 0; value >>= 1) ++bits;
     return bits == 0 ? 1 : bits;
+}
+
+STENCIL_HOST_DEVICE constexpr int input_count(InputEncoding encoding, int bits) {
+    switch (encoding) {
+    case InputEncoding::moore: return 9 * bits;
+    case InputEncoding::von_neumann: return 5 * bits;
+    case InputEncoding::compressed_moore: return 6 + bits;
+    case InputEncoding::compressed_fire: return 4 + bits;
+    }
+    return 0;
 }
 
 constexpr Automaton dataset_automaton(std::string_view dataset) {
@@ -37,162 +63,44 @@ constexpr InputEncoding dataset_encoding(std::string_view dataset) {
     return dataset.ends_with("-compressed") ? InputEncoding::compressed_moore : InputEncoding::moore;
 }
 
+template <typename Variant>
+inline constexpr int variant_bits = state_bits(Variant::rule.states);
+
 template <typename Word>
-struct PackedView {
-    const Word *input;
-    Word *output;
+inline constexpr unsigned word_bits = sizeof(Word) * 8;
+
+// The bit planes of a grid: bit `x % word_bits` of word `(plane * height + y) * words_per_row + x / word_bits` is
+// bit `plane` of the cell (x, y). The unused bits of the last word of every row are zero, and kernels keep them so.
+template <typename Word>
+struct PackedGrid {
     std::size_t width;
     std::size_t height;
-    std::size_t words_per_row;
+    Rule rule;
+    std::vector<Word> words;
+
+    std::size_t words_per_row() const { return (width - 1) / word_bits<Word> + 1; }
 };
 
 template <typename Word>
-STENCIL_HOST_DEVICE Word tail_mask(std::size_t width) {
-    constexpr std::size_t word_bits = sizeof(Word) * 8;
-    const auto remainder = width % word_bits;
-    return remainder == 0 ? static_cast<Word>(~Word{0}) : static_cast<Word>((Word{1} << remainder) - 1);
-}
-
-template <typename Word, Border border>
-STENCIL_HOST_DEVICE Word neighbor_word(const PackedView<Word> &view, int plane, std::size_t word_x,
-                                       std::size_t row, int delta_x, int delta_y) {
-    constexpr std::size_t word_bits = sizeof(Word) * 8;
-    auto neighbor_y = static_cast<std::int64_t>(row) + delta_y;
-    const auto height = static_cast<std::int64_t>(view.height);
-    if constexpr (border == Border::wrap) {
-        if (neighbor_y < 0) neighbor_y += height;
-        if (neighbor_y >= height) neighbor_y -= height;
-    } else if (neighbor_y < 0 || neighbor_y >= height) {
-        return 0;
-    }
-    const std::size_t row_start = (static_cast<std::size_t>(plane) * view.height +
-                                   static_cast<std::size_t>(neighbor_y)) * view.words_per_row;
-    Word center = view.input[row_start + word_x];
-    if (word_x + 1 == view.words_per_row) center &= tail_mask<Word>(view.width);
-    if (delta_x == 0) return center;
-
-    Word result;
-    if (delta_x < 0) {
-        result = center << 1;
-        if (word_x > 0) {
-            result |= view.input[row_start + word_x - 1] >> (word_bits - 1);
-        } else if constexpr (border == Border::wrap) {
-            const auto last_bit = (view.width - 1) % word_bits;
-            result |= (view.input[row_start + view.words_per_row - 1] >> last_bit) & Word{1};
-        }
-    } else {
-        result = center >> 1;
-        if (word_x + 1 < view.words_per_row) {
-            result |= view.input[row_start + word_x + 1] << (word_bits - 1);
-        } else if constexpr (border == Border::wrap) {
-            const auto last_bit = (view.width - 1) % word_bits;
-            result |= (view.input[row_start] & Word{1}) << last_bit;
-        }
-    }
-    if (word_x + 1 == view.words_per_row) result &= tail_mask<Word>(view.width);
-    return result;
-}
-
-template <typename Program, typename Word, InputEncoding encoding, Automaton automaton,
-          std::uint32_t states, Border border>
-STENCIL_HOST_DEVICE void packed_step_word(const PackedView<Word> &view, std::size_t word_x, std::size_t row) {
-    constexpr int bits = state_bits(states);
-    constexpr int expected_inputs = encoding == InputEncoding::moore ? 9 * bits
-                                  : encoding == InputEncoding::von_neumann ? 5 * bits
-                                  : encoding == InputEncoding::compressed_fire ? 4 + bits : 6 + bits;
-    static_assert(Program::input_count == expected_inputs);
-    static_assert(Program::output_count == bits);
-    constexpr int offsets_x[9]{0, -1, 0, 1, -1, 1, -1, 0, 1};
-    constexpr int offsets_y[9]{0, -1, -1, -1, 0, 0, 1, 1, 1};
-    Word inputs[Program::input_count]{};
-    Word outputs[Program::output_count]{};
-
-    if constexpr (encoding == InputEncoding::moore || encoding == InputEncoding::von_neumann) {
-        constexpr int fire_positions[5]{0, 2, 4, 5, 7};
-        constexpr int cells = encoding == InputEncoding::moore ? 9 : 5;
-        for (int cell = 0; cell < cells; ++cell) {
-            const int position = encoding == InputEncoding::moore ? cell : fire_positions[cell];
-            for (int plane = 0; plane < bits; ++plane) {
-                inputs[cell * bits + plane] = neighbor_word<Word, border>(
-                    view, plane, word_x, row, offsets_x[position], offsets_y[position]);
-            }
-        }
-    } else {
-        Word center[bits];
-        Word target[bits];
-        const Word all_ones = static_cast<Word>(~Word{0});
-        for (int plane = 0; plane < bits; ++plane) {
-            center[plane] = neighbor_word<Word, border>(view, plane, word_x, row, 0, 0);
-        }
-        if constexpr (automaton == Automaton::cyclic) {
-            Word at_last = all_ones;
-            Word carry = all_ones;
-            for (int plane = 0; plane < bits; ++plane) {
-                at_last &= ((states - 1) & (std::uint32_t{1} << plane)) ? center[plane] : ~center[plane];
-            }
-            for (int plane = 0; plane < bits; ++plane) {
-                target[plane] = (center[plane] ^ carry) & ~at_last;
-                carry &= center[plane];
-            }
-        } else {
-            constexpr std::uint32_t counted = automaton == Automaton::fire || automaton == Automaton::wire ? 2 : 1;
-            for (int plane = 0; plane < bits; ++plane) {
-                target[plane] = (counted & (std::uint32_t{1} << plane)) ? all_ones : Word{0};
-            }
-        }
-        Word matches[9]{};
-        for (int position = 1; position < 9; ++position) {
-            Word equal = all_ones;
-            for (int plane = 0; plane < bits; ++plane) {
-                const Word neighbor = neighbor_word<Word, border>(
-                    view, plane, word_x, row, offsets_x[position], offsets_y[position]);
-                equal &= ~(neighbor ^ target[plane]);
-            }
-            matches[position] = equal;
-        }
-        if constexpr (encoding == InputEncoding::compressed_fire) {
-            inputs[0] = matches[4];
-            inputs[1] = matches[2] ^ matches[7];
-            inputs[2] = matches[2] & matches[7];
-            inputs[3] = matches[5];
-            for (int plane = 0; plane < bits; ++plane) inputs[4 + plane] = center[plane];
-        } else {
-            inputs[0] = matches[1] ^ matches[4] ^ matches[6];
-            inputs[1] = (matches[1] & matches[4]) | (matches[1] & matches[6]) | (matches[4] & matches[6]);
-            inputs[2] = matches[2] ^ matches[7];
-            inputs[3] = matches[2] & matches[7];
-            inputs[4] = matches[3] ^ matches[5] ^ matches[8];
-            inputs[5] = (matches[3] & matches[5]) | (matches[3] & matches[8]) | (matches[5] & matches[8]);
-            for (int plane = 0; plane < bits; ++plane) inputs[6 + plane] = center[plane];
-        }
-    }
-    Program::template evaluate<Word>(inputs, outputs);
-    for (int plane = 0; plane < bits; ++plane) {
-        const auto index = (static_cast<std::size_t>(plane) * view.height + row) * view.words_per_row + word_x;
-        view.output[index] = word_x + 1 == view.words_per_row ? outputs[plane] & tail_mask<Word>(view.width)
-                                                            : outputs[plane];
-    }
-}
-
-template <typename Word>
-std::vector<Word> pack_grid(const Grid &grid, Rule rule) {
+PackedGrid<Word> pack_grid(const Grid &grid, Rule rule) {
     validate_grid(grid, rule);
-    constexpr std::size_t word_bits = sizeof(Word) * 8;
-    const std::size_t words_per_row = (grid.width - 1) / word_bits + 1;
-    const std::size_t plane_size = words_per_row * grid.height;
+    PackedGrid<Word> packed{grid.width, grid.height, rule, {}};
+    const std::size_t words_per_row = packed.words_per_row();
     const auto bits = static_cast<std::size_t>(state_bits(rule.states));
-    if (plane_size > std::numeric_limits<std::size_t>::max() / bits) {
+    if (words_per_row > std::numeric_limits<std::uint32_t>::max() ||
+        grid.height > std::numeric_limits<std::uint32_t>::max() ||
+        words_per_row > std::numeric_limits<std::size_t>::max() / grid.height / bits) {
         throw std::overflow_error("Packed grid is too large");
     }
-    std::vector<Word> packed(plane_size * bits, 0);
-    for (std::size_t row = 0; row < grid.height; ++row) {
-        for (std::size_t column = 0; column < grid.width; ++column) {
-            const auto value = grid.cells[row * grid.width + column];
-            for (std::size_t plane = 0; plane < bits; ++plane) {
-                if ((value >> plane) & 1U) {
-                    packed[plane * plane_size + row * words_per_row + column / word_bits] |=
-                        Word{1} << (column % word_bits);
-                }
+    const std::size_t plane_words = words_per_row * grid.height;
+    packed.words.assign(plane_words * bits, 0);
+    for (std::size_t plane = 0; plane < bits; ++plane) {
+        for (std::size_t row = 0; row < grid.height; ++row) {
+            Word *words = packed.words.data() + plane * plane_words + row * words_per_row;
+            const std::uint32_t *cells = grid.cells.data() + row * grid.width;
+            for (std::size_t column = 0; column < grid.width; ++column) {
+                words[column / word_bits<Word>] |= static_cast<Word>((cells[column] >> plane) & 1U)
+                                                   << (column % word_bits<Word>);
             }
         }
     }
@@ -200,41 +108,241 @@ std::vector<Word> pack_grid(const Grid &grid, Rule rule) {
 }
 
 template <typename Word>
-Grid unpack_grid(const std::vector<Word> &packed, std::size_t width, std::size_t height, Rule rule) {
-    constexpr std::size_t word_bits = sizeof(Word) * 8;
-    const std::size_t words_per_row = (width - 1) / word_bits + 1;
-    const std::size_t plane_size = words_per_row * height;
-    Grid grid{width, height, std::vector<std::uint32_t>(width * height, 0)};
-    for (std::size_t row = 0; row < height; ++row) {
-        for (std::size_t column = 0; column < width; ++column) {
-            for (int plane = 0; plane < state_bits(rule.states); ++plane) {
-                const Word word = packed[static_cast<std::size_t>(plane) * plane_size + row * words_per_row +
-                                         column / word_bits];
-                grid.cells[row * width + column] |= static_cast<std::uint32_t>((word >> (column % word_bits)) & 1U)
-                                                    << plane;
+Grid unpack_grid(const PackedGrid<Word> &packed) {
+    const std::size_t words_per_row = packed.words_per_row();
+    const std::size_t plane_words = words_per_row * packed.height;
+    const auto bits = static_cast<std::size_t>(state_bits(packed.rule.states));
+    Grid grid{packed.width, packed.height, std::vector<std::uint32_t>(packed.width * packed.height, 0)};
+    for (std::size_t plane = 0; plane < bits; ++plane) {
+        for (std::size_t row = 0; row < packed.height; ++row) {
+            const Word *words = packed.words.data() + plane * plane_words + row * words_per_row;
+            std::uint32_t *cells = grid.cells.data() + row * packed.width;
+            for (std::size_t column = 0; column < packed.width; ++column) {
+                cells[column] |= static_cast<std::uint32_t>((words[column / word_bits<Word>] >>
+                                                             (column % word_bits<Word>)) & 1U) << plane;
             }
         }
     }
     return grid;
 }
 
-template <typename Program, typename Word, InputEncoding encoding, Automaton automaton,
-          std::uint32_t states, Border border>
-Grid evolve_packed(Grid grid, std::size_t iterations) {
-    const Rule rule{automaton, states};
-    std::vector<Word> input = pack_grid<Word>(grid, rule);
-    std::vector<Word> output(input.size());
-    const std::size_t words_per_row = (grid.width - 1) / (sizeof(Word) * 8) + 1;
-    for (std::size_t iteration = 0; iteration < iterations; ++iteration) {
-        PackedView<Word> view{input.data(), output.data(), grid.width, grid.height, words_per_row};
-        for (std::size_t row = 0; row < grid.height; ++row) {
-            for (std::size_t word_x = 0; word_x < words_per_row; ++word_x) {
-                packed_step_word<Program, Word, encoding, automaton, states, border>(view, word_x, row);
-            }
+// What a kernel needs to know to compute one step from `input` to `output`. Indices of words and rows are 32-bit:
+// they are plentiful, and 64-bit arithmetic is what GPUs spend most of a simple kernel on otherwise.
+template <typename Word>
+struct PackedView {
+    const Word *input;
+    Word *output;
+    std::size_t plane_words;
+    std::uint32_t words_per_row;
+    std::uint32_t height;
+    Word tail_mask;          // the used bits of the last word of a row
+    std::uint32_t last_bit;  // the position of the last cell of a row within its word
+    bool wrap;
+};
+
+template <typename Word>
+PackedView<Word> packed_view(const PackedGrid<Word> &grid, const Word *input, Word *output, Border border) {
+    const std::uint32_t last_bit = (grid.width - 1) % word_bits<Word>;
+    const std::size_t words_per_row = grid.words_per_row();
+    return {input, output, words_per_row * grid.height, static_cast<std::uint32_t>(words_per_row),
+            static_cast<std::uint32_t>(grid.height),
+            static_cast<Word>(static_cast<Word>(~Word{0}) >> (word_bits<Word> - 1 - last_bit)), last_bit,
+            border == Border::wrap};
+}
+
+// Where the neighbors of the cells of one word are. Rows and words beyond the border are replaced by in-range ones;
+// beyond a zero border their mask is zero, so the kernels need neither branches nor out-of-range loads.
+template <typename Word>
+struct WordStencil {
+    std::size_t rows[3];        // the offsets of the rows above, at and below the word within a plane
+    Word row_masks[3];          // all ones for a row with cells
+    std::uint32_t word;         // the index of the word within its row
+    std::uint32_t left;         // the word with the left neighbor of the first lane, at bit `left_shift`
+    std::uint32_t right;        // the word with the right neighbor of the last used lane, which is `right_shift`
+    std::uint32_t left_shift;
+    std::uint32_t right_shift;
+    Word left_mask;             // one if there is such a neighbor
+    Word right_mask;
+    Word output_mask;           // the used bits of the word
+};
+
+// `inner` promises that the word is neither the first nor the last one of its row, which makes the stencil of
+// consecutive words differ in nothing but the indices.
+template <typename Word>
+STENCIL_HOST_DEVICE WordStencil<Word> word_stencil(const PackedView<Word> &view, std::uint32_t word,
+                                                   std::uint32_t row, bool inner = false) {
+    const bool first = !inner && word == 0;
+    const bool last = !inner && word + 1 == view.words_per_row;
+    const bool top = row == 0;
+    const bool bottom = row + 1 == view.height;
+    const std::size_t offset = static_cast<std::size_t>(row) * view.words_per_row;
+    const Word ones = static_cast<Word>(~Word{0});
+    WordStencil<Word> stencil;
+    stencil.rows[0] = top ? view.plane_words - view.words_per_row : offset - view.words_per_row;
+    stencil.rows[1] = offset;
+    stencil.rows[2] = bottom ? 0 : offset + view.words_per_row;
+    stencil.row_masks[0] = top && !view.wrap ? Word{0} : ones;
+    stencil.row_masks[1] = ones;
+    stencil.row_masks[2] = bottom && !view.wrap ? Word{0} : ones;
+    stencil.word = word;
+    stencil.left = first ? view.words_per_row - 1 : word - 1;
+    stencil.right = last ? 0 : word + 1;
+    stencil.left_shift = first ? view.last_bit : word_bits<Word> - 1;
+    stencil.right_shift = last ? view.last_bit : word_bits<Word> - 1;
+    stencil.left_mask = first && !view.wrap ? 0 : 1;
+    stencil.right_mask = last && !view.wrap ? 0 : 1;
+    stencil.output_mask = last ? view.tail_mask : ones;
+    return stencil;
+}
+
+// A number per lane, as bit planes.
+template <typename Word>
+struct Count {
+    Word low;
+    Word high;
+};
+
+template <typename Word>
+STENCIL_HOST_DEVICE Count<Word> count_lanes(Word first, Word second) {
+    return {static_cast<Word>(first ^ second), static_cast<Word>(first & second)};
+}
+
+template <typename Word>
+STENCIL_HOST_DEVICE Count<Word> count_lanes(Word first, Word second, Word third) {
+    const Word pair = first ^ second;
+    return {static_cast<Word>(pair ^ third), static_cast<Word>((first & second) | (pair & third))};
+}
+
+// The state that a compressed encoding counts among the neighbors: the successor of the center for Cyclic, the
+// burning or electron head state for Fire and Wire, and the live or excited state for the other rules.
+template <typename Variant, typename Word>
+STENCIL_HOST_DEVICE void target_planes(const Word *center, Word *target) {
+    constexpr int bits = variant_bits<Variant>;
+    const Word ones = static_cast<Word>(~Word{0});
+    if constexpr (Variant::rule.automaton == Automaton::cyclic) {
+        constexpr std::uint32_t last_state = Variant::rule.states - 1;
+        Word at_last = ones;
+        for (int plane = 0; plane < bits; ++plane) {
+            at_last &= (last_state >> plane) & 1U ? center[plane] : static_cast<Word>(~center[plane]);
         }
-        input.swap(output);
+        Word carry = ones;
+        for (int plane = 0; plane < bits; ++plane) {
+            target[plane] = (center[plane] ^ carry) & ~at_last;
+            carry &= center[plane];
+        }
+    } else {
+        constexpr std::uint32_t state =
+            Variant::rule.automaton == Automaton::fire || Variant::rule.automaton == Automaton::wire ? 2 : 1;
+        for (int plane = 0; plane < bits; ++plane) target[plane] = (state >> plane) & 1U ? ones : Word{0};
     }
-    return unpack_grid(input, grid.width, grid.height, rule);
+}
+
+// The lanes in which `cell` is in the `target` state.
+template <typename Word>
+STENCIL_HOST_DEVICE Word matching_lanes(const Word *cell, const Word *target, int bits) {
+    Word match = static_cast<Word>(~Word{0});
+    for (int plane = 0; plane < bits; ++plane) match &= ~(cell[plane] ^ target[plane]);
+    return match;
+}
+
+// Computes the next state of the cells of one word.
+template <typename Variant, typename Word>
+STENCIL_HOST_DEVICE void packed_step_word(const PackedView<Word> &view, const WordStencil<Word> &stencil) {
+    using Program = typename Variant::Program;
+    constexpr int bits = variant_bits<Variant>;
+    constexpr InputEncoding encoding = Variant::encoding;
+    static_assert(Program::input_count == input_count(encoding, bits));
+    static_assert(Program::output_count == bits);
+
+    // The cells of every lane in the order of next_cell(), each as its bit planes.
+    Word cells[9][bits];
+    constexpr int left_cells[3]{1, 4, 6};
+    constexpr int middle_cells[3]{2, 0, 7};
+    constexpr int right_cells[3]{3, 5, 8};
+    // A loop over many planes left in place would keep the CPU loop over the words from being vectorized.
+#if defined(__GNUC__) && !defined(__CUDACC__)
+#pragma GCC unroll 16
+#endif
+    for (int plane = 0; plane < bits; ++plane) {
+        const Word *words = view.input + static_cast<std::size_t>(plane) * view.plane_words;
+        for (int row = 0; row < 3; ++row) {
+            const Word *row_words = words + stencil.rows[row];
+            const Word middle = row_words[stencil.word] & stencil.row_masks[row];
+            const Word left = (row_words[stencil.left] >> stencil.left_shift) & stencil.left_mask &
+                              stencil.row_masks[row];
+            const Word right = row_words[stencil.right] & stencil.right_mask & stencil.row_masks[row];
+            cells[left_cells[row]][plane] = (middle << 1) | left;
+            cells[middle_cells[row]][plane] = middle;
+            cells[right_cells[row]][plane] = (middle >> 1) | (right << stencil.right_shift);
+        }
+    }
+
+    Word inputs[Program::input_count];
+    if constexpr (encoding == InputEncoding::moore) {
+        for (int cell = 0; cell < 9; ++cell) {
+            for (int plane = 0; plane < bits; ++plane) inputs[cell * bits + plane] = cells[cell][plane];
+        }
+    } else if constexpr (encoding == InputEncoding::von_neumann) {
+        constexpr int positions[5]{0, 2, 4, 5, 7};
+        for (int cell = 0; cell < 5; ++cell) {
+            for (int plane = 0; plane < bits; ++plane) inputs[cell * bits + plane] = cells[positions[cell]][plane];
+        }
+    } else {
+        Word target[bits];
+        target_planes<Variant>(cells[0], target);
+        Word match[9];
+        for (int cell = 1; cell < 9; ++cell) match[cell] = matching_lanes(cells[cell], target, bits);
+        const Count<Word> vertical = count_lanes(match[2], match[7]);
+        int center_input;
+        if constexpr (encoding == InputEncoding::compressed_fire) {
+            inputs[0] = match[4];
+            inputs[1] = vertical.low;
+            inputs[2] = vertical.high;
+            inputs[3] = match[5];
+            center_input = 4;
+        } else {
+            const Count<Word> left = count_lanes(match[1], match[4], match[6]);
+            const Count<Word> right = count_lanes(match[3], match[5], match[8]);
+            inputs[0] = left.low;
+            inputs[1] = left.high;
+            inputs[2] = vertical.low;
+            inputs[3] = vertical.high;
+            inputs[4] = right.low;
+            inputs[5] = right.high;
+            center_input = 6;
+        }
+        for (int plane = 0; plane < bits; ++plane) inputs[center_input + plane] = cells[0][plane];
+    }
+
+    Word outputs[bits];
+    Program::template evaluate<Word>(inputs, outputs);
+    for (int plane = 0; plane < bits; ++plane) {
+        view.output[static_cast<std::size_t>(plane) * view.plane_words + stencil.rows[1] + stencil.word] =
+            outputs[plane] & stencil.output_mask;
+    }
+}
+
+// Advances a packed grid on the CPU. The loop over the inner words of a row is what the compiler has to vectorize,
+// which takes the whole kernel inlined into it, however long its program is.
+template <typename Variant, typename Word>
+[[gnu::flatten]] void evolve_packed(PackedGrid<Word> &grid, Border border, std::size_t iterations) {
+    std::vector<Word> next(grid.words.size());
+    for (std::size_t iteration = 0; iteration < iterations; ++iteration) {
+        const PackedView<Word> view = packed_view(grid, grid.words.data(), next.data(), border);
+        const std::uint32_t last = view.words_per_row - 1;
+        for (std::uint32_t row = 0; row < view.height; ++row) {
+            packed_step_word<Variant>(view, word_stencil(view, 0, row));
+            // The words are computed independently, as the input and the output do not overlap.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC ivdep
+#endif
+            for (std::uint32_t word = 1; word < last; ++word) {
+                packed_step_word<Variant>(view, word_stencil(view, word, row, true));
+            }
+            if (last > 0) packed_step_word<Variant>(view, word_stencil(view, last, row));
+        }
+        grid.words.swap(next);
+    }
 }
 
 }  // namespace stencil

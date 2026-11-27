@@ -1,7 +1,5 @@
 #include "stencil/automata.hpp"
-#include "stencil/benchmark.hpp"
-#include "stencil/packed.hpp"
-#include "variants.hpp"
+#include "stencil/implementation.hpp"
 
 #include <cuda_runtime_api.h>
 
@@ -15,25 +13,26 @@
 
 namespace {
 
-struct Variant {
-    std::string name;
-    stencil::Rule rule;
-};
+using namespace stencil;
 
-void check_variant(const Variant &variant) {
+void check_implementation(const Implementation &implementation, Rule rule) {
     std::mt19937 random(17);
+    // 30 words of 32 and 64 cells make one row of a warp layout block.
     constexpr std::array<std::size_t, 13> widths{1, 2, 31, 32, 33, 63, 64, 65, 959, 960, 961, 1920, 1921};
-    for (const auto border : {stencil::Border::zero, stencil::Border::wrap}) {
+    constexpr std::array<std::size_t, 3> heights{1, 3, 9};
+    for (const auto border : {Border::zero, Border::wrap}) {
         for (const auto width : widths) {
-            for (const auto height : {std::size_t{1}, std::size_t{3}}) {
-                stencil::Grid grid{width, height, std::vector<std::uint32_t>(width * height)};
-                for (auto &cell : grid.cells) cell = random() % variant.rule.states;
-                for (const auto iterations : {std::size_t{0}, std::size_t{1}, std::size_t{2}, std::size_t{5}}) {
-                    const auto expected = stencil::evolve_reference(grid, variant.rule, border, iterations);
-                    const auto actual = stencil::run_cuda(variant.name, grid, variant.rule, border, iterations);
+            for (const auto height : heights) {
+                Grid grid{width, height, std::vector<std::uint32_t>(width * height)};
+                for (auto &cell : grid.cells) cell = random() % rule.states;
+                for (const auto iterations : {std::size_t{0}, std::size_t{1}, std::size_t{5}}) {
+                    const auto expected = evolve_reference(grid, rule, border, iterations);
+                    const auto actual = implementation.run(grid, rule, border, iterations);
                     if (actual.grid.cells != expected.cells) {
-                        throw std::runtime_error("CUDA mismatch for " + variant.name + " at width " +
-                                                 std::to_string(width) + ", height " + std::to_string(height));
+                        throw std::runtime_error("CUDA mismatch for " + implementation.name + " (" +
+                                                 std::string(automaton_name(rule.automaton)) + ") at width " +
+                                                 std::to_string(width) + ", height " + std::to_string(height) +
+                                                 ", iterations " + std::to_string(iterations));
                     }
                 }
             }
@@ -50,20 +49,16 @@ int main() {
         return 77;
     }
     try {
-        std::vector<Variant> variants;
-        for (const auto automaton : {stencil::Automaton::life, stencil::Automaton::maze, stencil::Automaton::brian,
-                                     stencil::Automaton::fire, stencil::Automaton::wire, stencil::Automaton::excitable,
-                                     stencil::Automaton::cyclic}) {
-            variants.push_back({"cuda-naive", {automaton, stencil::default_states(automaton)}});
+        for (const auto &implementation : cuda_implementations()) {
+            if (implementation.rule) {
+                check_implementation(implementation, *implementation.rule);
+                continue;
+            }
+            for (const auto automaton : {Automaton::life, Automaton::maze, Automaton::brian, Automaton::fire,
+                                         Automaton::wire, Automaton::excitable, Automaton::cyclic}) {
+                check_implementation(implementation, {automaton, default_states(automaton)});
+            }
         }
-        variants.push_back({"cuda-lut3-32", {stencil::Automaton::life, 2}});
-        variants.push_back({"cuda-lut3-64", {stencil::Automaton::life, 2}});
-#define REGISTER_CUDA_TEST(identifier, variant_name, dataset, states) \
-        variants.push_back({"cuda-packed32:" variant_name, {stencil::dataset_automaton(dataset), states}}); \
-        variants.push_back({"cuda-packed64:" variant_name, {stencil::dataset_automaton(dataset), states}});
-        STENCIL_VARIANTS(REGISTER_CUDA_TEST)
-#undef REGISTER_CUDA_TEST
-        for (const auto &variant : variants) check_variant(variant);
         std::cout << "CUDA automata tests passed\n";
         return 0;
     } catch (const std::exception &error) {

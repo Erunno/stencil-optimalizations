@@ -46,13 +46,13 @@ if(NOT SAT_SYNTH_CODEGEN OR NOT SAT_SYNTH_DATASET_DIR)
                       "executable and SAT_SYNTH_DATASET_DIR to the solver's cpp/datasets directory")
 endif()
 
-# Every <group>/<program>.txt becomes a generated header with one program, and an entry of STENCIL_VARIANTS.
+# Every <group>/<program>.txt becomes a generated header with one program, and an entry of STENCIL_PROGRAMS.
 set(STENCIL_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 file(GLOB STENCIL_GROUPS CONFIGURE_DEPENDS "${STENCIL_PROGRAM_DIR}/*/rule.json")
 set(STENCIL_GENERATED_HEADERS)
-set(STENCIL_VARIANT_IDS)
-set(STENCIL_VARIANT_INCLUDES)
-set(STENCIL_VARIANT_ENTRIES)
+set(STENCIL_PROGRAM_IDS)
+set(STENCIL_PROGRAM_INCLUDES)
+set(STENCIL_PROGRAM_ENTRIES)
 foreach(group_file IN LISTS STENCIL_GROUPS)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${group_file}")
   file(READ "${group_file}" group_json)
@@ -70,32 +70,35 @@ foreach(group_file IN LISTS STENCIL_GROUPS)
     if(NOT group_name MATCHES "^[A-Za-z0-9_-]+$" OR NOT program_name MATCHES "^[A-Za-z0-9_-]+$")
       message(FATAL_ERROR "Program group and file names must contain only letters, digits, _ or -: ${program}")
     endif()
-    string(MAKE_C_IDENTIFIER "${group_name}_${program_name}" variant_id)
-    if(variant_id IN_LIST STENCIL_VARIANT_IDS)
-      message(FATAL_ERROR "Duplicate generated identifier: ${variant_id}")
+    if(group_name STREQUAL "handwritten")
+      message(FATAL_ERROR "The program group name handwritten is reserved: ${group_dir}")
     endif()
-    list(APPEND STENCIL_VARIANT_IDS "${variant_id}")
-    set(header "${STENCIL_GENERATED_DIR}/${variant_id}.hpp")
+    string(MAKE_C_IDENTIFIER "${group_name}_${program_name}" program_id)
+    if(program_id IN_LIST STENCIL_PROGRAM_IDS)
+      message(FATAL_ERROR "Duplicate generated identifier: ${program_id}")
+    endif()
+    list(APPEND STENCIL_PROGRAM_IDS "${program_id}")
+    set(header "${STENCIL_GENERATED_DIR}/${program_id}.hpp")
     add_custom_command(
       OUTPUT "${header}"
       COMMAND "${CMAKE_COMMAND}" -E env "SAT_SYNTH_DATASETS_DIR=${SAT_SYNTH_DATASET_DIR}"
               "${SAT_SYNTH_CODEGEN}" --dataset "${dataset}" --states "${states}"
-              --program "${program}" --name "${variant_id}" --output "${header}"
+              --program "${program}" --name "${program_id}" --output "${header}"
       DEPENDS "${program}" "${group_file}" "${SAT_SYNTH_CODEGEN}" "${SAT_SYNTH_DATASET_DIR}/${dataset}.json"
       COMMENT "Verifying and generating ${group_name}/${program_name}"
       VERBATIM)
     list(APPEND STENCIL_GENERATED_HEADERS "${header}")
-    string(APPEND STENCIL_VARIANT_INCLUDES "#include \"${variant_id}.hpp\"\n")
-    string(APPEND STENCIL_VARIANT_ENTRIES
-           " \\\n    X(${variant_id}, \"${group_name}/${program_name}\", \"${dataset}\", ${states})")
+    string(APPEND STENCIL_PROGRAM_INCLUDES "#include \"${program_id}.hpp\"\n")
+    string(APPEND STENCIL_PROGRAM_ENTRIES
+           " \\\n    X(${program_id}, \"${group_name}/${program_name}\", \"${dataset}\", ${states})")
   endforeach()
 endforeach()
 # file(CONFIGURE) leaves an unchanged file alone, so that a reconfiguration does not rebuild every kernel.
-file(CONFIGURE OUTPUT "${STENCIL_GENERATED_DIR}/variants.hpp" @ONLY CONTENT "#pragma once
+file(CONFIGURE OUTPUT "${STENCIL_GENERATED_DIR}/stencil_programs.hpp" @ONLY CONTENT "#pragma once
 
-@STENCIL_VARIANT_INCLUDES@
+@STENCIL_PROGRAM_INCLUDES@
 // X(identifier, name, dataset, states)
-#define STENCIL_VARIANTS(X)@STENCIL_VARIANT_ENTRIES@
+#define STENCIL_PROGRAMS(X)@STENCIL_PROGRAM_ENTRIES@
 ")
 add_custom_target(stencil_generated DEPENDS ${STENCIL_GENERATED_HEADERS})
 
@@ -108,19 +111,18 @@ if(STENCIL_NATIVE AND STENCIL_HAS_MARCH_NATIVE)
   target_compile_options(stencil_options INTERFACE $<$<COMPILE_LANGUAGE:CXX>:-march=native>)
 endif()
 
-add_library(stencil_core src/automata.cpp)
+add_library(stencil_core src/automata.cpp src/cpu.cpp)
 target_include_directories(stencil_core PUBLIC include "${STENCIL_GENERATED_DIR}")
 target_link_libraries(stencil_core PUBLIC stencil_options)
 add_dependencies(stencil_core stencil_generated)
 
 add_executable(stencil_bench src/benchmark.cpp)
 target_link_libraries(stencil_bench PRIVATE stencil_core)
-target_compile_definitions(stencil_bench PRIVATE STENCIL_HAS_CUDA=$<BOOL:${STENCIL_ENABLE_CUDA}>)
 if(STENCIL_ENABLE_CUDA)
   find_package(CUDAToolkit REQUIRED)
   add_library(stencil_cuda src/cuda.cu)
+  target_compile_definitions(stencil_cuda PUBLIC STENCIL_HAS_CUDA)
   target_link_libraries(stencil_cuda PUBLIC stencil_core CUDA::cudart)
-  target_compile_definitions(stencil_cuda PRIVATE STENCIL_HAS_CUDA=1)
   target_link_libraries(stencil_bench PRIVATE stencil_cuda)
 endif()
 
@@ -136,27 +138,17 @@ if(BUILD_TESTING)
 
   add_test(NAME stencil_benchmark_cpu COMMAND stencil_bench --rule maze --width 5 --height 3 --iterations 2
            --warmup 0 --runs 1 --impl cpu --validate)
-  if("gol_solver" IN_LIST STENCIL_VARIANT_IDS AND "gol_circuit" IN_LIST STENCIL_VARIANT_IDS)
+  if("gol_solver" IN_LIST STENCIL_PROGRAM_IDS AND "gol_circuit" IN_LIST STENCIL_PROGRAM_IDS)
     add_test(NAME stencil_benchmark_life COMMAND stencil_bench --rule life --width 65 --height 3 --iterations 4
              --warmup 1 --runs 2 --boundary wrap --impl cpu --impl cpu-packed32:gol/solver
              --impl cpu-packed64:gol/circuit --validate --csv "${CMAKE_CURRENT_BINARY_DIR}/benchmark-test.csv")
     add_test(NAME stencil_benchmark_csv COMMAND "${CMAKE_COMMAND}"
-             "-DCSV_FILE=${CMAKE_CURRENT_BINARY_DIR}/benchmark-test.csv" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_csv.cmake")
+             "-DCSV_FILE=${CMAKE_CURRENT_BINARY_DIR}/benchmark-test.csv"
+             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_csv.cmake")
     set_tests_properties(stencil_benchmark_csv PROPERTIES DEPENDS stencil_benchmark_life)
     add_test(NAME stencil_benchmark_grid_file COMMAND stencil_bench --rule life --width 5 --height 3 --iterations 2
              --warmup 0 --runs 1 --grid-file "${CMAKE_CURRENT_SOURCE_DIR}/tests/life-grid.txt"
              --impl cpu --impl cpu-packed32:gol/solver --validate)
-  endif()
-  if("fire_circuit" IN_LIST STENCIL_VARIANT_IDS AND "fire_compressed_circuit" IN_LIST STENCIL_VARIANT_IDS)
-    add_test(NAME stencil_benchmark_fire COMMAND stencil_bench --rule fire --width 33 --height 4 --iterations 3
-             --warmup 0 --runs 2 --impl cpu --impl cpu-packed64:fire/circuit
-             --impl cpu-packed32:fire-compressed/circuit --validate)
-  endif()
-  if("cyclic_five_circuit" IN_LIST STENCIL_VARIANT_IDS)
-    add_test(NAME stencil_benchmark_cyclic COMMAND stencil_bench --rule cyclic --states 5 --width 33 --height 3
-             --iterations 3 --warmup 0 --runs 2 --impl cpu --impl cpu-packed32:cyclic-five/circuit --validate)
-  endif()
-  if("gol_solver" IN_LIST STENCIL_VARIANT_IDS)
     add_test(NAME stencil_benchmark_incompatible COMMAND stencil_bench --rule fire --impl cpu-packed32:gol/solver)
     set_tests_properties(stencil_benchmark_incompatible PROPERTIES WILL_FAIL TRUE)
     add_test(NAME stencil_codegen_rejects_wrong_rule
@@ -167,9 +159,18 @@ if(BUILD_TESTING)
     set_tests_properties(stencil_codegen_rejects_wrong_rule PROPERTIES WILL_FAIL TRUE)
   endif()
 
+  if("fire_circuit" IN_LIST STENCIL_PROGRAM_IDS AND "fire_compressed_circuit" IN_LIST STENCIL_PROGRAM_IDS)
+    add_test(NAME stencil_benchmark_fire COMMAND stencil_bench --rule fire --width 33 --height 4 --iterations 3
+             --warmup 0 --runs 2 --impl cpu --impl cpu-packed64:fire/circuit
+             --impl cpu-packed32:fire-compressed/circuit --validate)
+  endif()
+  if("cyclic_five_circuit" IN_LIST STENCIL_PROGRAM_IDS)
+    add_test(NAME stencil_benchmark_cyclic COMMAND stencil_bench --rule cyclic --states 5 --width 33 --height 3
+             --iterations 3 --warmup 0 --runs 2 --impl cpu --impl cpu-packed32:cyclic-five/circuit --validate)
+  endif()
+
   if(STENCIL_ENABLE_CUDA)
     add_executable(stencil_cuda_tests tests/cuda_tests.cpp)
-    target_compile_definitions(stencil_cuda_tests PRIVATE STENCIL_HAS_CUDA=1)
     target_link_libraries(stencil_cuda_tests PRIVATE stencil_cuda)
     add_test(NAME stencil_cuda_tests COMMAND stencil_cuda_tests)
     set_tests_properties(stencil_cuda_tests PROPERTIES SKIP_RETURN_CODE 77)

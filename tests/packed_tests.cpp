@@ -1,208 +1,221 @@
+#include "stencil/implementation.hpp"
 #include "stencil/packed.hpp"
-#include "stencil/gol_warp.hpp"
-#include "variants.hpp"
+#include "stencil/variants.hpp"
+#include "stencil/warp.hpp"
 
 #include <array>
 #include <cstdint>
 #include <iostream>
 #include <random>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace {
 
-template <stencil::InputEncoding encoding, stencil::Automaton automaton, std::uint32_t states>
-struct AdapterOracle {
-    static constexpr int bits = stencil::state_bits(states);
-    static constexpr int input_count = encoding == stencil::InputEncoding::moore ? 9 * bits
-                                     : encoding == stencil::InputEncoding::von_neumann ? 5 * bits
-                                     : encoding == stencil::InputEncoding::compressed_fire ? 4 + bits : 6 + bits;
+using namespace stencil;
+
+constexpr std::array<std::size_t, 12> widths{1, 2, 3, 31, 32, 33, 63, 64, 65, 129, 193, 257};
+constexpr std::array<std::size_t, 3> heights{1, 2, 5};
+constexpr std::array<std::size_t, 4> iteration_counts{0, 1, 2, 5};
+
+// Calls check(grid, border, iterations, expected) for random grids of the sizes above.
+template <typename Check>
+void for_each_case(Rule rule, Check check) {
+    std::mt19937 random(137);
+    for (const auto border : {Border::zero, Border::wrap}) {
+        for (const auto width : widths) {
+            for (const auto height : heights) {
+                Grid grid{width, height, std::vector<std::uint32_t>(width * height)};
+                for (auto &cell : grid.cells) cell = random() % rule.states;
+                for (const auto iterations : iteration_counts) {
+                    try {
+                        check(grid, border, iterations, evolve_reference(grid, rule, border, iterations));
+                    } catch (const std::exception &error) {
+                        throw std::runtime_error(std::string(error.what()) + " at width " + std::to_string(width) +
+                                                 ", height " + std::to_string(height) + ", iterations " +
+                                                 std::to_string(iterations) +
+                                                 (border == Border::wrap ? ", wrapped" : ", zero border"));
+                    }
+                }
+            }
+        }
+    }
+}
+
+void require_equal(const Grid &actual, const Grid &expected, const std::string &what) {
+    if (actual.cells != expected.cells) throw std::runtime_error(what + " mismatch");
+}
+
+// A program that decodes its inputs back into the neighborhood of every lane and applies the scalar rule. It
+// checks the encodings independently of the generated programs, including the rules that have none.
+template <InputEncoding encoding, Automaton automaton, std::uint32_t states>
+struct Oracle {
+    static constexpr int bits = state_bits(states);
+    static constexpr int input_count = stencil::input_count(encoding, bits);
     static constexpr int output_count = bits;
 
     template <typename Word>
     static void evaluate(const Word *inputs, Word *outputs) {
         for (int plane = 0; plane < bits; ++plane) outputs[plane] = 0;
-        for (std::size_t lane = 0; lane < sizeof(Word) * 8; ++lane) {
-            const auto bit = [&](int index) { return static_cast<std::uint32_t>((inputs[index] >> lane) & 1U); };
+        for (unsigned lane = 0; lane < word_bits<Word>; ++lane) {
             const auto value = [&](int start, int count) {
                 std::uint32_t result = 0;
-                for (int plane = 0; plane < count; ++plane) result |= bit(start + plane) << plane;
+                for (int bit = 0; bit < count; ++bit) {
+                    result |= static_cast<std::uint32_t>((inputs[start + bit] >> lane) & 1U) << bit;
+                }
                 return result;
             };
             std::uint32_t cells[9]{};
-            if constexpr (encoding == stencil::InputEncoding::moore || encoding == stencil::InputEncoding::von_neumann) {
-                constexpr int fire_positions[5]{0, 2, 4, 5, 7};
-                constexpr int count = encoding == stencil::InputEncoding::moore ? 9 : 5;
-                for (int cell = 0; cell < count; ++cell) {
-                    const int position = encoding == stencil::InputEncoding::moore ? cell : fire_positions[cell];
-                    cells[position] = value(cell * bits, bits);
-                }
+            if constexpr (encoding == InputEncoding::moore) {
+                for (int cell = 0; cell < 9; ++cell) cells[cell] = value(cell * bits, bits);
+            } else if constexpr (encoding == InputEncoding::von_neumann) {
+                constexpr int positions[5]{0, 2, 4, 5, 7};
+                for (int cell = 0; cell < 5; ++cell) cells[positions[cell]] = value(cell * bits, bits);
             } else {
-                constexpr int center_offset = encoding == stencil::InputEncoding::compressed_fire ? 4 : 6;
-                cells[0] = value(center_offset, bits);
-                const std::uint32_t target = automaton == stencil::Automaton::cyclic
-                                                 ? (cells[0] == states - 1 ? 0 : cells[0] + 1)
-                                                 : (automaton == stencil::Automaton::fire ||
-                                                    automaton == stencil::Automaton::wire) ? 2 : 1;
-                const std::uint32_t other = target == 0 ? 1 : 0;
-                for (int position = 1; position < 9; ++position) cells[position] = other;
-                if constexpr (encoding == stencil::InputEncoding::compressed_fire) {
-                    if (bit(0)) cells[4] = target;
-                    const auto vertical = value(1, 2);
-                    if (vertical > 0) cells[2] = target;
-                    if (vertical > 1) cells[7] = target;
-                    if (bit(3)) cells[5] = target;
-                } else {
-                    constexpr int left[3]{1, 4, 6};
-                    constexpr int middle[2]{2, 7};
-                    constexpr int right[3]{3, 5, 8};
-                    const auto left_count = value(0, 2);
-                    const auto middle_count = value(2, 2);
-                    const auto right_count = value(4, 2);
-                    for (int index = 0; index < 3; ++index) {
-                        if (static_cast<std::uint32_t>(index) < left_count) cells[left[index]] = target;
-                        if (index < 2 && static_cast<std::uint32_t>(index) < middle_count) cells[middle[index]] = target;
-                        if (static_cast<std::uint32_t>(index) < right_count) cells[right[index]] = target;
+                // Put as many neighbors into the target state as counted, and the others into another state.
+                cells[0] = value(encoding == InputEncoding::compressed_fire ? 4 : 6, bits);
+                const std::uint32_t target =
+                    automaton == Automaton::cyclic ? (cells[0] == states - 1 ? 0 : cells[0] + 1)
+                    : automaton == Automaton::fire || automaton == Automaton::wire ? 2 : 1;
+                for (int cell = 1; cell < 9; ++cell) cells[cell] = target == 0 ? 1 : 0;
+                const auto fill = [&](std::initializer_list<int> column, std::uint32_t count) {
+                    for (const int cell : column) {
+                        if (count == 0) break;
+                        cells[cell] = target;
+                        --count;
                     }
+                };
+                if constexpr (encoding == InputEncoding::compressed_fire) {
+                    fill({4}, value(0, 1));
+                    fill({2, 7}, value(1, 2));
+                    fill({5}, value(3, 1));
+                } else {
+                    fill({1, 4, 6}, value(0, 2));
+                    fill({2, 7}, value(2, 2));
+                    fill({3, 5, 8}, value(4, 2));
                 }
             }
-            const auto result = stencil::next_cell({automaton, states}, cells);
+            const auto next = next_cell({automaton, states}, cells);
             for (int plane = 0; plane < bits; ++plane) {
-                outputs[plane] |= static_cast<Word>((result >> plane) & 1U) << lane;
+                outputs[plane] |= static_cast<Word>((next >> plane) & 1U) << lane;
             }
         }
     }
 };
 
-template <typename Program, typename Word, stencil::InputEncoding encoding, stencil::Automaton automaton,
-          std::uint32_t states, stencil::Border border>
-void check_generated() {
-    std::mt19937 random(137);
-    const stencil::Rule rule{automaton, states};
-    constexpr std::array<std::size_t, 9> widths{1, 2, 3, 31, 32, 33, 63, 64, 65};
-    constexpr std::array<std::size_t, 3> heights{1, 2, 5};
-    constexpr std::array<std::size_t, 4> iterations{0, 1, 2, 5};
-    for (const auto width : widths) {
-        for (const auto height : heights) {
-            stencil::Grid grid{width, height, std::vector<std::uint32_t>(width * height)};
-            for (auto &cell : grid.cells) cell = random() % states;
-            for (const auto count : iterations) {
-                const auto expected = stencil::evolve_reference(grid, rule, border, count);
-                const auto actual = stencil::evolve_packed<Program, Word, encoding, automaton, states, border>(grid, count);
-                if (actual.cells != expected.cells) {
-                    throw std::runtime_error("Packed output mismatch at width " + std::to_string(width) +
-                                             ", height " + std::to_string(height) +
-                                             ", iterations " + std::to_string(count));
+template <InputEncoding oracle_encoding, Automaton automaton, std::uint32_t states>
+struct OracleVariant {
+    using Program = Oracle<oracle_encoding, automaton, states>;
+    static constexpr const char *name = "oracle";
+    static constexpr InputEncoding encoding = oracle_encoding;
+    static constexpr Rule rule{automaton, states};
+};
+
+template <typename Variant, typename Word>
+void check_packed() {
+    for_each_case(Variant::rule, [](const Grid &grid, Border border, std::size_t iterations, const Grid &expected) {
+        PackedGrid<Word> packed = pack_grid<Word>(grid, Variant::rule);
+        evolve_packed<Variant>(packed, border, iterations);
+        require_equal(unpack_grid(packed), expected, "Packed output");
+        const PackedView<Word> view = packed_view(packed, packed.words.data(), packed.words.data(), border);
+        for (std::size_t last = view.words_per_row - 1; last < packed.words.size(); last += view.words_per_row) {
+            if ((packed.words[last] & ~view.tail_mask) != 0) throw std::runtime_error("Unused bits are set");
+        }
+    });
+}
+
+// Follows the warp layout on the host: the counts that a thread would receive from the adjacent threads are
+// computed from the adjacent words.
+template <typename Variant, typename Word>
+void check_warp() {
+    for_each_case(Variant::rule, [](const Grid &grid, Border border, std::size_t iterations, const Grid &expected) {
+        constexpr int bits = variant_bits<Variant>;
+        PackedGrid<Word> packed = pack_grid<Word>(grid, Variant::rule);
+        std::vector<Word> next(packed.words.size());
+        for (std::size_t iteration = 0; iteration < iterations; ++iteration) {
+            const PackedView<Word> view = packed_view(packed, packed.words.data(), next.data(), border);
+            for (std::uint32_t row = 0; row < view.height; ++row) {
+                for (std::uint32_t word = 0; word < view.words_per_row; ++word) {
+                    Word cells[3][3][bits];
+                    ColumnCounts<Word> counts[3];
+                    for (int side = 0; side < 3; ++side) {
+                        load_column<Variant>(view, word + side - 1, row, cells[side]);
+                        counts[side] = column_counts<Variant>(cells[side]);
+                    }
+                    Word inputs[6 + bits];
+                    Word outputs[bits];
+                    exchanged_inputs<Variant>(view, word, counts[1], counts[0].all, counts[2].all, cells[1][1],
+                                              inputs);
+                    Variant::Program::template evaluate<Word>(inputs, outputs);
+                    const Word mask = word + 1 == view.words_per_row ? view.tail_mask : static_cast<Word>(~Word{0});
+                    for (int plane = 0; plane < bits; ++plane) {
+                        next[plane * view.plane_words + std::size_t{row} * view.words_per_row + word] =
+                            outputs[plane] & mask;
+                    }
                 }
             }
+            packed.words.swap(next);
         }
+        require_equal(unpack_grid(packed), expected, "Warp layout output");
+    });
+}
+
+template <typename Variant>
+void check_warp_layout() {
+    if constexpr (supports_warp_layout<Variant>) {
+        check_warp<Variant, std::uint32_t>();
+        check_warp<Variant, std::uint64_t>();
     }
 }
 
-template <typename Word, stencil::Border border>
-void check_warp_inputs() {
-    constexpr std::size_t word_bits = sizeof(Word) * 8;
-    constexpr std::array<std::size_t, 12> widths{1, 2, 31, 32, 33, 63, 64, 65, 959, 960, 961, 1921};
-    std::mt19937 random(419);
-    for (const auto width : widths) {
-        for (const auto height : {std::size_t{1}, std::size_t{3}}) {
-            stencil::Grid grid{width, height, std::vector<std::uint32_t>(width * height)};
-            for (auto &cell : grid.cells) cell = random() % 2;
-            const stencil::Rule rule{stencil::Automaton::life, 2};
-            auto input = stencil::pack_grid<Word>(grid, rule);
-            std::vector<Word> output(input.size());
-            const auto words = (width - 1) / word_bits + 1;
-            for (std::size_t iteration = 1; iteration <= 3; ++iteration) {
-                const auto load = [&](std::int64_t column, std::int64_t row) -> Word {
-                    const auto columns = static_cast<std::int64_t>(words);
-                    const auto rows = static_cast<std::int64_t>(height);
-                    if constexpr (border == stencil::Border::wrap) {
-                        column = (column % columns + columns) % columns;
-                        row = (row % rows + rows) % rows;
-                    } else if (column < 0 || column >= columns || row < 0 || row >= rows) {
-                        return 0;
-                    }
-                    Word value = input[static_cast<std::size_t>(row) * words + static_cast<std::size_t>(column)];
-                    if (static_cast<std::size_t>(column) + 1 == words) value &= stencil::tail_mask<Word>(width);
-                    return value;
-                };
-                for (std::size_t row = 0; row < height; ++row) {
-                    for (std::size_t column = 0; column < words; ++column) {
-                        const auto signed_column = static_cast<std::int64_t>(column);
-                        const auto signed_row = static_cast<std::int64_t>(row);
-                        const Word top = load(signed_column, signed_row - 1);
-                        const Word center = load(signed_column, signed_row);
-                        const Word bottom = load(signed_column, signed_row + 1);
-                        const auto column_count = [&](std::int64_t neighbor_column, Word &low, Word &high) {
-                            const Word neighbor_top = load(neighbor_column, signed_row - 1);
-                            const Word neighbor_center = load(neighbor_column, signed_row);
-                            const Word neighbor_bottom = load(neighbor_column, signed_row + 1);
-                            const Word vertical = neighbor_top ^ neighbor_bottom;
-                            low = vertical ^ neighbor_center;
-                            high = (neighbor_top & neighbor_bottom) | (vertical & neighbor_center);
-                        };
-                        Word left_low, left_high, right_low, right_high;
-                        column_count(signed_column - 1, left_low, left_high);
-                        column_count(signed_column + 1, right_low, right_high);
-                        Word inputs[7];
-                        stencil::gol_warp_inputs(top, center, bottom, left_low, left_high, right_low, right_high,
-                                                 column == 0, column + 1 == words, border == stencil::Border::wrap,
-                                                 width, inputs);
-                        Word lut3;
-                        stencil::GoLLut3::evaluate(inputs, &lut3);
-                        const Word mask = column + 1 == words ? stencil::tail_mask<Word>(width)
-                                                              : static_cast<Word>(~Word{0});
-                        output[row * words + column] = lut3 & mask;
-                    }
-                }
-                input.swap(output);
-                const auto expected = stencil::evolve_reference(grid, rule, border, iteration);
-                const auto actual = stencil::unpack_grid(input, width, height, rule);
-                if (actual.cells != expected.cells) {
-                    throw std::runtime_error("Warp input mismatch at width " + std::to_string(width));
-                }
-            }
-        }
-    }
+template <typename Variant>
+void check_variant() {
+    check_packed<Variant, std::uint32_t>();
+    check_packed<Variant, std::uint64_t>();
+    check_warp_layout<Variant>();
 }
 
-template <typename Word, stencil::Border border>
-void run_checks() {
-    using namespace stencil;
-    check_generated<GoLLut3, Word, InputEncoding::compressed_moore, Automaton::life, 2, border>();
-    check_warp_inputs<Word, border>();
-#define CHECK_VARIANT(identifier, name, dataset, states) \
-    check_generated<stencil_generated::Rule_##identifier, Word, dataset_encoding(dataset), \
-                    dataset_automaton(dataset), states, border>();
-    STENCIL_VARIANTS(CHECK_VARIANT)
-#undef CHECK_VARIANT
-
-#define CHECK_ADAPTER(encoding, automaton, states) \
-    check_generated<AdapterOracle<InputEncoding::encoding, Automaton::automaton, states>, Word, \
-                    InputEncoding::encoding, Automaton::automaton, states, border>();
-    CHECK_ADAPTER(moore, life, 2)
-    CHECK_ADAPTER(moore, maze, 2)
-    CHECK_ADAPTER(compressed_moore, maze, 2)
-    CHECK_ADAPTER(moore, brian, 3)
-    CHECK_ADAPTER(compressed_moore, brian, 3)
-    CHECK_ADAPTER(compressed_fire, fire, 4)
-    CHECK_ADAPTER(moore, wire, 4)
-    CHECK_ADAPTER(compressed_moore, wire, 4)
-    CHECK_ADAPTER(moore, excitable, 5)
-    CHECK_ADAPTER(compressed_moore, excitable, 5)
-    CHECK_ADAPTER(moore, cyclic, 5)
-    CHECK_ADAPTER(compressed_moore, cyclic, 5)
-    CHECK_ADAPTER(compressed_moore, cyclic, 32)
-#undef CHECK_ADAPTER
+template <typename... Variants>
+void check_warp_layouts(VariantList<Variants...>) {
+    (..., check_warp_layout<Variants>());
 }
 
 }  // namespace
 
 int main() {
     try {
-        run_checks<std::uint32_t, stencil::Border::zero>();
-        run_checks<std::uint32_t, stencil::Border::wrap>();
-        run_checks<std::uint64_t, stencil::Border::zero>();
-        run_checks<std::uint64_t, stencil::Border::wrap>();
+        // The encodings and both layouts, for every rule.
+        check_variant<OracleVariant<InputEncoding::moore, Automaton::life, 2>>();
+        check_variant<OracleVariant<InputEncoding::compressed_moore, Automaton::life, 2>>();
+        check_variant<OracleVariant<InputEncoding::moore, Automaton::maze, 2>>();
+        check_variant<OracleVariant<InputEncoding::compressed_moore, Automaton::maze, 2>>();
+        check_variant<OracleVariant<InputEncoding::moore, Automaton::brian, 3>>();
+        check_variant<OracleVariant<InputEncoding::compressed_moore, Automaton::brian, 3>>();
+        check_variant<OracleVariant<InputEncoding::von_neumann, Automaton::fire, 4>>();
+        check_variant<OracleVariant<InputEncoding::compressed_fire, Automaton::fire, 4>>();
+        check_variant<OracleVariant<InputEncoding::moore, Automaton::wire, 4>>();
+        check_variant<OracleVariant<InputEncoding::compressed_moore, Automaton::wire, 4>>();
+        check_variant<OracleVariant<InputEncoding::moore, Automaton::excitable, 5>>();
+        check_variant<OracleVariant<InputEncoding::compressed_moore, Automaton::excitable, 5>>();
+        check_variant<OracleVariant<InputEncoding::moore, Automaton::cyclic, 5>>();
+        check_variant<OracleVariant<InputEncoding::compressed_moore, Automaton::cyclic, 5>>();
+        check_variant<OracleVariant<InputEncoding::compressed_moore, Automaton::cyclic, 32>>();
+
+        // The programs of this build, as registered and in the warp layout.
+        for (const auto &implementation : cpu_implementations()) {
+            if (!implementation.rule) continue;
+            try {
+                for_each_case(*implementation.rule, [&](const Grid &grid, Border border, std::size_t iterations,
+                                                        const Grid &expected) {
+                    require_equal(implementation.run(grid, *implementation.rule, border, iterations).grid, expected,
+                                  "Packed output");
+                });
+            } catch (const std::exception &error) {
+                throw std::runtime_error(implementation.name + ": " + error.what());
+            }
+        }
+        check_warp_layouts(AllVariants{});
         std::cout << "Packed automata tests passed\n";
         return 0;
     } catch (const std::exception &error) {

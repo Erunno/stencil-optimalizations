@@ -69,6 +69,7 @@ Automaton parse_automaton(std::string_view name);
 std::string_view automaton_name(Automaton automaton);
 std::uint32_t default_states(Automaton automaton);
 void validate_rule(Rule rule);
+void validate_dimensions(std::size_t width, std::size_t height);
 void validate_grid(const Grid &grid, Rule rule);
 void reference_step(const Grid &input, Grid &output, Rule rule, Border border);
 Grid evolve_reference(Grid grid, Rule rule, Border border, std::size_t iterations);

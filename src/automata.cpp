@@ -54,14 +54,19 @@ void validate_rule(Rule rule) {
     }
 }
 
-void validate_grid(const Grid &grid, Rule rule) {
-    validate_rule(rule);
-    if (grid.width == 0 || grid.height == 0 || grid.width > std::numeric_limits<std::size_t>::max() / grid.height ||
-        grid.width > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max() - 1) ||
-        grid.height > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max() - 1) ||
-        grid.cells.size() != grid.width * grid.height) {
+void validate_dimensions(std::size_t width, std::size_t height) {
+    // The cells must be countable, and the reference implementation uses signed coordinates.
+    constexpr auto limit = static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max() - 1);
+    if (width == 0 || height == 0 || width > limit || height > limit ||
+        width > std::numeric_limits<std::size_t>::max() / height) {
         throw std::invalid_argument("Invalid grid dimensions");
     }
+}
+
+void validate_grid(const Grid &grid, Rule rule) {
+    validate_rule(rule);
+    validate_dimensions(grid.width, grid.height);
+    if (grid.cells.size() != grid.width * grid.height) throw std::invalid_argument("Invalid grid dimensions");
     if (std::any_of(grid.cells.begin(), grid.cells.end(), [rule](auto state) { return state >= rule.states; })) {
         throw std::invalid_argument("Grid contains an invalid state");
     }

@@ -1,11 +1,8 @@
 #include "stencil/automata.hpp"
-#include "stencil/benchmark.hpp"
-#include "stencil/packed.hpp"
-#include "variants.hpp"
+#include "stencil/implementation.hpp"
 
 #include <algorithm>
 #include <charconv>
-#include <chrono>
 #include <cstdint>
 #include <fstream>
 #include <iomanip>
@@ -23,7 +20,6 @@
 namespace {
 
 using namespace stencil;
-using Clock = std::chrono::steady_clock;
 
 struct Options {
     std::string automaton = "life";
@@ -41,12 +37,6 @@ struct Options {
     bool validate = false;
     bool list = false;
     bool help = false;
-};
-
-struct Implementation {
-    std::string name;
-    std::string timer;
-    std::optional<Rule> rule;
 };
 
 struct Measurements {
@@ -95,33 +85,8 @@ Options parse_options(int argc, char **argv) {
     return options;
 }
 
-std::vector<Implementation> available_implementations() {
-    std::vector<Implementation> implementations{{"cpu", "cpu-wall", std::nullopt}};
-#define REGISTER_VARIANT(identifier, name, dataset, states) \
-    implementations.push_back({"cpu-packed32:" name, "cpu-wall", Rule{dataset_automaton(dataset), states}}); \
-    implementations.push_back({"cpu-packed64:" name, "cpu-wall", Rule{dataset_automaton(dataset), states}});
-    STENCIL_VARIANTS(REGISTER_VARIANT)
-#undef REGISTER_VARIANT
-#if STENCIL_HAS_CUDA
-    implementations.push_back({"cuda-naive", "cuda-events", std::nullopt});
-    implementations.push_back({"cuda-lut3-32", "cuda-events", Rule{Automaton::life, 2}});
-    implementations.push_back({"cuda-lut3-64", "cuda-events", Rule{Automaton::life, 2}});
-#define REGISTER_CUDA_VARIANT(identifier, name, dataset, states) \
-    implementations.push_back({"cuda-packed32:" name, "cuda-events", Rule{dataset_automaton(dataset), states}}); \
-    implementations.push_back({"cuda-packed64:" name, "cuda-events", Rule{dataset_automaton(dataset), states}});
-    STENCIL_VARIANTS(REGISTER_CUDA_VARIANT)
-#undef REGISTER_CUDA_VARIANT
-#endif
-    return implementations;
-}
-
 Grid load_grid(const Options &options, Rule rule) {
-    if (options.width == 0 || options.height == 0 ||
-        options.width > std::numeric_limits<std::size_t>::max() / options.height ||
-        options.width > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max() - 1) ||
-        options.height > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max() - 1)) {
-        throw std::invalid_argument("Invalid grid dimensions");
-    }
+    validate_dimensions(options.width, options.height);
     Grid grid{options.width, options.height, std::vector<std::uint32_t>(options.width * options.height)};
     if (!options.grid_file.empty()) {
         std::ifstream input(options.grid_file);
@@ -142,69 +107,9 @@ Grid load_grid(const Options &options, Rule rule) {
     return grid;
 }
 
-RunResult run_reference(const Grid &input, Rule rule, Border border, std::size_t iterations) {
-    Grid current = input;
-    Grid output{input.width, input.height, std::vector<std::uint32_t>(input.cells.size())};
-    const auto start = Clock::now();
-    for (std::size_t iteration = 0; iteration < iterations; ++iteration) {
-        reference_step(current, output, rule, border);
-        current.cells.swap(output.cells);
-    }
-    const auto end = Clock::now();
-    return {std::move(current), std::chrono::duration<double, std::milli>(end - start).count()};
-}
-
-template <typename Program, typename Word, InputEncoding encoding, Automaton automaton, std::uint32_t states,
-          Border border>
-RunResult run_packed(const Grid &grid, std::size_t iterations) {
-    const Rule rule{automaton, states};
-    std::vector<Word> input = pack_grid<Word>(grid, rule);
-    std::vector<Word> output(input.size());
-    const std::size_t words_per_row = (grid.width - 1) / (sizeof(Word) * 8) + 1;
-    const auto start = Clock::now();
-    for (std::size_t iteration = 0; iteration < iterations; ++iteration) {
-        PackedView<Word> view{input.data(), output.data(), grid.width, grid.height, words_per_row};
-        for (std::size_t row = 0; row < grid.height; ++row) {
-            for (std::size_t word_x = 0; word_x < words_per_row; ++word_x) {
-                packed_step_word<Program, Word, encoding, automaton, states, border>(view, word_x, row);
-            }
-        }
-        input.swap(output);
-    }
-    const auto end = Clock::now();
-    return {unpack_grid(input, grid.width, grid.height, rule),
-            std::chrono::duration<double, std::milli>(end - start).count()};
-}
-
-template <typename Program, typename Word, InputEncoding encoding, Automaton automaton, std::uint32_t states>
-RunResult run_packed_border(const Grid &grid, Border border, std::size_t iterations) {
-    if (border == Border::wrap) {
-        return run_packed<Program, Word, encoding, automaton, states, Border::wrap>(grid, iterations);
-    }
-    return run_packed<Program, Word, encoding, automaton, states, Border::zero>(grid, iterations);
-}
-
-RunResult run_implementation(const Implementation &implementation, const Grid &input, Rule rule, Border border,
-                             std::size_t iterations) {
-    if (implementation.name == "cpu") return run_reference(input, rule, border, iterations);
-#define DISPATCH_VARIANT(identifier, variant_name, dataset, states) \
-    if (implementation.name == "cpu-packed32:" variant_name) \
-        return run_packed_border<stencil_generated::Rule_##identifier, std::uint32_t, dataset_encoding(dataset), \
-                                 dataset_automaton(dataset), states>(input, border, iterations); \
-    if (implementation.name == "cpu-packed64:" variant_name) \
-        return run_packed_border<stencil_generated::Rule_##identifier, std::uint64_t, dataset_encoding(dataset), \
-                                 dataset_automaton(dataset), states>(input, border, iterations);
-    STENCIL_VARIANTS(DISPATCH_VARIANT)
-#undef DISPATCH_VARIANT
-#if STENCIL_HAS_CUDA
-    return run_cuda(implementation.name, input, rule, border, iterations);
-#else
-    throw std::runtime_error("Implementation is unavailable in this build");
-#endif
-}
-
 void check_result(const Grid &actual, const Grid &expected, std::string_view implementation) {
-    if (actual.width != expected.width || actual.height != expected.height || actual.cells.size() != expected.cells.size()) {
+    if (actual.width != expected.width || actual.height != expected.height ||
+        actual.cells.size() != expected.cells.size()) {
         throw std::runtime_error("Incorrect result dimensions for " + std::string(implementation));
     }
     for (std::size_t index = 0; index < actual.cells.size(); ++index) {
@@ -212,7 +117,8 @@ void check_result(const Grid &actual, const Grid &expected, std::string_view imp
             throw std::runtime_error("Validation failed for " + std::string(implementation) + " at (" +
                                      std::to_string(index % expected.width) + ", " +
                                      std::to_string(index / expected.width) + "): expected " +
-                                     std::to_string(expected.cells[index]) + ", got " + std::to_string(actual.cells[index]));
+                                     std::to_string(expected.cells[index]) + ", got " +
+                                     std::to_string(actual.cells[index]));
         }
     }
 }
@@ -235,26 +141,27 @@ std::string csv_field(std::string_view value) {
 
 void write_csv(const Options &options, Rule rule, const std::vector<Measurements> &measurements,
                std::string_view device) {
+#ifdef __VERSION__
+    constexpr std::string_view compiler = __VERSION__;
+#else
+    constexpr std::string_view compiler = "unknown";
+#endif
     std::ofstream output(options.csv_file);
     if (!output) throw std::runtime_error("Could not open CSV file: " + options.csv_file);
-    output << "implementation,timer,automaton,states,width,height,boundary,seed,grid_file,iterations,warmup,runs,run,milliseconds,device,compiler\n";
+    output << "implementation,timer,automaton,states,width,height,boundary,seed,grid_file,iterations,warmup,runs,"
+              "run,milliseconds,device,compiler\n";
     output << std::setprecision(12);
     for (const auto &measurement : measurements) {
+        const auto &implementation = measurement.implementation;
         for (std::size_t index = 0; index < measurement.samples.size(); ++index) {
-            output << csv_field(measurement.implementation.name) << ',' << measurement.implementation.timer << ','
-                   << automaton_name(rule.automaton) << ',' << rule.states << ',' << options.width << ',' << options.height
-                   << ',' << (options.border == Border::wrap ? "wrap" : "zero") << ',' << options.seed << ','
-                   << csv_field(options.grid_file) << ',' << options.iterations << ',' << options.warmup << ','
-                   << options.runs << ',' << index + 1 << ','
+            output << csv_field(implementation.name) << ',' << implementation.timer << ','
+                   << automaton_name(rule.automaton) << ',' << rule.states << ',' << options.width << ','
+                   << options.height << ',' << (options.border == Border::wrap ? "wrap" : "zero") << ','
+                   << options.seed << ',' << csv_field(options.grid_file) << ',' << options.iterations << ','
+                   << options.warmup << ',' << options.runs << ',' << index + 1 << ','
                    << measurement.samples[index] << ','
-                     << csv_field(measurement.implementation.timer == "cuda-events" ? device : "CPU") << ','
-                     << csv_field(
-        #ifdef __VERSION__
-                         __VERSION__
-        #else
-                         "unknown"
-        #endif
-                         ) << '\n';
+                   << csv_field(implementation.timer == "cuda-events" ? device : "CPU") << ','
+                   << csv_field(compiler) << '\n';
         }
     }
     if (!output) throw std::runtime_error("Failed to write CSV file: " + options.csv_file);
@@ -265,7 +172,7 @@ void write_csv(const Options &options, Rule rule, const std::vector<Measurements
 int main(int argc, char **argv) {
     try {
         const Options options = parse_options(argc, argv);
-        const auto available = available_implementations();
+        const auto available = all_implementations();
         if (options.help) {
             std::cout << "Usage: stencil_bench [--rule NAME] [--states N] [--width N] [--height N]\n"
                          "  [--iterations N] [--warmup N] [--runs N] [--seed N] [--boundary zero|wrap]\n"
@@ -293,41 +200,50 @@ int main(int argc, char **argv) {
             throw std::invalid_argument("Too many warmup and measurement runs");
         }
         std::vector<Measurements> measurements;
-        const auto requested = options.implementations.empty() ? std::vector<std::string>{"cpu"} : options.implementations;
+        const auto requested =
+            options.implementations.empty() ? std::vector<std::string>{"cpu"} : options.implementations;
         for (const auto &name : requested) {
-            const auto found = std::find_if(available.begin(), available.end(), [&](const auto &item) { return item.name == name; });
+            const auto found =
+                std::find_if(available.begin(), available.end(), [&](const auto &item) { return item.name == name; });
             if (found == available.end()) throw std::invalid_argument("Unknown implementation: " + name);
             if (found->rule && (found->rule->automaton != rule.automaton || found->rule->states != rule.states)) {
-                throw std::invalid_argument("Implementation does not match the selected rule and state count: " + name);
+                throw std::invalid_argument("Implementation does not match the selected rule and state count: " +
+                                            name);
             }
-            if (std::any_of(measurements.begin(), measurements.end(), [&](const auto &item) { return item.implementation.name == name; })) {
+            if (std::any_of(measurements.begin(), measurements.end(),
+                            [&](const auto &item) { return item.implementation.name == name; })) {
                 throw std::invalid_argument("Duplicate implementation: " + name);
             }
             measurements.push_back({*found, {}});
         }
         const Grid input = load_grid(options, rule);
-        const std::optional<Grid> expected = options.validate
-                                                 ? std::optional<Grid>(evolve_reference(input, rule, options.border, options.iterations))
-                                                 : std::nullopt;
+        std::optional<Grid> expected;
+        if (options.validate) expected = evolve_reference(input, rule, options.border, options.iterations);
         for (std::size_t round = 0; round < options.warmup + options.runs; ++round) {
             for (auto &measurement : measurements) {
-                const auto result = run_implementation(measurement.implementation, input, rule, options.border, options.iterations);
+                const auto result =
+                    measurement.implementation.run(input, rule, options.border, options.iterations);
                 if (expected) check_result(result.grid, *expected, measurement.implementation.name);
                 if (round >= options.warmup) measurement.samples.push_back(result.milliseconds);
             }
         }
         std::string device;
-#if STENCIL_HAS_CUDA
-        if (std::any_of(measurements.begin(), measurements.end(), [](const auto &item) {
-                return item.implementation.timer == "cuda-events";
-            })) device = cuda_device_name();
+#ifdef STENCIL_HAS_CUDA
+        if (std::any_of(measurements.begin(), measurements.end(),
+                        [](const auto &item) { return item.implementation.timer == "cuda-events"; })) {
+            device = cuda_device_name();
+        }
 #endif
-        std::cout << "rule=" << automaton_name(rule.automaton) << " states=" << rule.states << " grid=" << options.width
-                  << 'x' << options.height << " boundary=" << (options.border == Border::wrap ? "wrap" : "zero")
-                  << " iterations=" << options.iterations << " warmup=" << options.warmup << " runs=" << options.runs << '\n';
+        std::cout << "rule=" << automaton_name(rule.automaton) << " states=" << rule.states
+                  << " grid=" << options.width << 'x' << options.height
+                  << " boundary=" << (options.border == Border::wrap ? "wrap" : "zero")
+                  << " iterations=" << options.iterations << " warmup=" << options.warmup
+                  << " runs=" << options.runs << '\n';
         if (!device.empty()) std::cout << "device=" << device << '\n';
-        std::cout << "implementation\ttimer\tmean_ms\tmedian_ms\tms_per_iteration\tspeedup\n";
+        std::cout << "implementation\ttimer\tmean_ms\tmedian_ms\tms_per_iteration\tps_per_cell\tspeedup\n";
         std::cout << std::fixed << std::setprecision(6);
+        const double cell_updates = static_cast<double>(options.iterations) * static_cast<double>(options.width) *
+                                    static_cast<double>(options.height);
         for (const auto &measurement : measurements) {
             const auto baseline = std::find_if(measurements.begin(), measurements.end(), [&](const auto &item) {
                 return item.implementation.timer == measurement.implementation.timer;
@@ -335,8 +251,9 @@ int main(int argc, char **argv) {
             const double middle = median(measurement.samples);
             const double mean = std::accumulate(measurement.samples.begin(), measurement.samples.end(), 0.0) /
                                 static_cast<double>(measurement.samples.size());
-            std::cout << measurement.implementation.name << '\t' << measurement.implementation.timer << '\t' << mean << '\t'
-                      << middle << '\t' << middle / static_cast<double>(options.iterations) << '\t'
+            std::cout << measurement.implementation.name << '\t' << measurement.implementation.timer << '\t' << mean
+                      << '\t' << middle << '\t' << middle / static_cast<double>(options.iterations) << '\t'
+                      << middle * 1e9 / cell_updates << '\t'
                       << (middle == 0 ? 0 : median(baseline->samples) / middle) << '\n';
         }
         if (!options.csv_file.empty()) write_csv(options, rule, measurements, device);
