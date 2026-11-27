@@ -17,6 +17,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+include(CheckCXXCompilerFlag)
 include(CheckLanguage)
 check_language(CUDA)
 if(CMAKE_CUDA_COMPILER)
@@ -25,29 +26,33 @@ else()
   set(STENCIL_CUDA_DEFAULT OFF)
 endif()
 option(STENCIL_ENABLE_CUDA "Build CUDA implementations" ${STENCIL_CUDA_DEFAULT})
+option(STENCIL_NATIVE "Tune the CPU implementations for the build machine" ON)
 if(STENCIL_ENABLE_CUDA)
   enable_language(CUDA)
   set(CMAKE_CUDA_STANDARD 20)
   set(CMAKE_CUDA_STANDARD_REQUIRED ON)
 endif()
 
-set(SAT_SYNTH_CODEGEN "${CMAKE_CURRENT_SOURCE_DIR}/../build/release/sat_synth_codegen"
-    CACHE FILEPATH "Path to the host sat_synth_codegen executable")
-set(SAT_SYNTH_DATASET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../cpp/datasets"
-    CACHE PATH "Path to the solver dataset specifications")
+# The solver project is either the parent directory (this repository is its submodule) or a sibling checkout.
+set(STENCIL_SOLVER_HINTS "${CMAKE_CURRENT_SOURCE_DIR}/.." "${CMAKE_CURRENT_SOURCE_DIR}/../SAT-network")
+find_program(SAT_SYNTH_CODEGEN sat_synth_codegen HINTS ${STENCIL_SOLVER_HINTS} PATH_SUFFIXES build/release
+             DOC "Path to the host sat_synth_codegen executable")
+find_path(SAT_SYNTH_DATASET_DIR gol.json HINTS ${STENCIL_SOLVER_HINTS} PATH_SUFFIXES cpp/datasets
+          NO_DEFAULT_PATH DOC "Path to the solver dataset specifications")
 set(STENCIL_PROGRAM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/programs"
     CACHE PATH "Directory containing automaton program groups")
-if(NOT EXISTS "${SAT_SYNTH_CODEGEN}")
-  message(FATAL_ERROR "Build sat_synth_codegen first or set SAT_SYNTH_CODEGEN to its executable")
+if(NOT SAT_SYNTH_CODEGEN OR NOT SAT_SYNTH_DATASET_DIR)
+  message(FATAL_ERROR "Build sat_synth_codegen in the solver project first, or set SAT_SYNTH_CODEGEN to the "
+                      "executable and SAT_SYNTH_DATASET_DIR to the solver's cpp/datasets directory")
 endif()
 
+# Every <group>/<program>.txt becomes a generated header with one program, and an entry of STENCIL_VARIANTS.
 set(STENCIL_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
-file(MAKE_DIRECTORY "${STENCIL_GENERATED_DIR}")
 file(GLOB STENCIL_GROUPS CONFIGURE_DEPENDS "${STENCIL_PROGRAM_DIR}/*/rule.json")
 set(STENCIL_GENERATED_HEADERS)
 set(STENCIL_VARIANT_IDS)
+set(STENCIL_VARIANT_INCLUDES)
 set(STENCIL_VARIANT_ENTRIES)
-file(WRITE "${STENCIL_GENERATED_DIR}/variants.hpp" "#pragma once\n")
 foreach(group_file IN LISTS STENCIL_GROUPS)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${group_file}")
   file(READ "${group_file}" group_json)
@@ -61,9 +66,9 @@ foreach(group_file IN LISTS STENCIL_GROUPS)
   get_filename_component(group_name "${group_dir}" NAME)
   file(GLOB programs CONFIGURE_DEPENDS "${group_dir}/*.txt")
   foreach(program IN LISTS programs)
-    get_filename_component(program_name "${program}" NAME_WE)
+    get_filename_component(program_name "${program}" NAME_WLE)
     if(NOT group_name MATCHES "^[A-Za-z0-9_-]+$" OR NOT program_name MATCHES "^[A-Za-z0-9_-]+$")
-      message(FATAL_ERROR "Program group and file names must contain only letters, digits, _ or -")
+      message(FATAL_ERROR "Program group and file names must contain only letters, digits, _ or -: ${program}")
     endif()
     string(MAKE_C_IDENTIFIER "${group_name}_${program_name}" variant_id)
     if(variant_id IN_LIST STENCIL_VARIANT_IDS)
@@ -77,27 +82,35 @@ foreach(group_file IN LISTS STENCIL_GROUPS)
               "${SAT_SYNTH_CODEGEN}" --dataset "${dataset}" --states "${states}"
               --program "${program}" --name "${variant_id}" --output "${header}"
       DEPENDS "${program}" "${group_file}" "${SAT_SYNTH_CODEGEN}" "${SAT_SYNTH_DATASET_DIR}/${dataset}.json"
+      COMMENT "Verifying and generating ${group_name}/${program_name}"
       VERBATIM)
     list(APPEND STENCIL_GENERATED_HEADERS "${header}")
-    file(APPEND "${STENCIL_GENERATED_DIR}/variants.hpp" "#include \"${variant_id}.hpp\"\n")
-    list(APPEND STENCIL_VARIANT_ENTRIES "${variant_id}|${group_name}/${program_name}|${dataset}|${states}")
+    string(APPEND STENCIL_VARIANT_INCLUDES "#include \"${variant_id}.hpp\"\n")
+    string(APPEND STENCIL_VARIANT_ENTRIES
+           " \\\n    X(${variant_id}, \"${group_name}/${program_name}\", \"${dataset}\", ${states})")
   endforeach()
 endforeach()
-file(APPEND "${STENCIL_GENERATED_DIR}/variants.hpp" "\n#define STENCIL_VARIANTS(X)")
-foreach(entry IN LISTS STENCIL_VARIANT_ENTRIES)
-  string(REPLACE "|" ";" fields "${entry}")
-  list(GET fields 0 variant_id)
-  list(GET fields 1 variant_name)
-  list(GET fields 2 dataset)
-  list(GET fields 3 states)
-  file(APPEND "${STENCIL_GENERATED_DIR}/variants.hpp"
-       " \\\n    X(${variant_id}, \"${variant_name}\", \"${dataset}\", ${states})")
-endforeach()
-file(APPEND "${STENCIL_GENERATED_DIR}/variants.hpp" "\n")
+# file(CONFIGURE) leaves an unchanged file alone, so that a reconfiguration does not rebuild every kernel.
+file(CONFIGURE OUTPUT "${STENCIL_GENERATED_DIR}/variants.hpp" @ONLY CONTENT "#pragma once
+
+@STENCIL_VARIANT_INCLUDES@
+// X(identifier, name, dataset, states)
+#define STENCIL_VARIANTS(X)@STENCIL_VARIANT_ENTRIES@
+")
 add_custom_target(stencil_generated DEPENDS ${STENCIL_GENERATED_HEADERS})
+
+add_library(stencil_options INTERFACE)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(stencil_options INTERFACE $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra>)
+endif()
+check_cxx_compiler_flag(-march=native STENCIL_HAS_MARCH_NATIVE)
+if(STENCIL_NATIVE AND STENCIL_HAS_MARCH_NATIVE)
+  target_compile_options(stencil_options INTERFACE $<$<COMPILE_LANGUAGE:CXX>:-march=native>)
+endif()
 
 add_library(stencil_core src/automata.cpp)
 target_include_directories(stencil_core PUBLIC include "${STENCIL_GENERATED_DIR}")
+target_link_libraries(stencil_core PUBLIC stencil_options)
 add_dependencies(stencil_core stencil_generated)
 
 add_executable(stencil_bench src/benchmark.cpp)
