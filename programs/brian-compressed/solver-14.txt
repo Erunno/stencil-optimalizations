@@ -1,0 +1,18 @@
+# dataset: brian-compressed
+# required-instructions: 14
+T0: XOR(I0, I2)
+T1: AND(I1, I3)
+T2: OR(I1, I3)
+T3: OR(I0, I4)
+T4: XOR(I4, T0)
+T5: AND(I5, T2)
+T6: OR(I5, T2)
+T7: OR(T1, T5)
+T8: XOR(T3, T6)
+T9: OR(T4, T7)
+T10: OR(I6, T9)
+T11: OR(I7, T10)
+T12: AND(T8, T11)
+T13: XOR(T8, T12)
+OUT0: T13
+OUT1: I6
