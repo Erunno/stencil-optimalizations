@@ -42,13 +42,12 @@ Compare several Life programs on the CPU:
   --impl cpu-packed64:life/solver-27 --csv results.csv
 ```
 
-With a CUDA build, compare the per-cell kernel, the layouts of a solver program, and the handwritten programs:
+With a CUDA build, compare the per-cell kernel, the layouts of a solver program, and the kernels of Fujita et al.:
 
 ```sh
 ./build/stencil_bench --rule life --width 8192 --height 8192 --iterations 160 --warmup 2 --runs 5 \
   --boundary wrap --impl cuda-naive --impl cuda-packed64:gol/solver --impl cuda-warp64:gol/solver \
-  --impl cuda-temporal32:gol/solver --impl cuda-packed64:handwritten/gol-lut3 \
-  --impl cuda-packed64:handwritten/gol-fujita
+  --impl cuda-temporal32:gol/solver --impl cuda-packed64:handwritten/gol-fujita --impl cuda-fujita64
 ```
 
 A non-default state count of Excitable or Cyclic is selected with `--states`, for example `--rule cyclic --states 5 --impl cpu-packed32:cyclic-five/solver-15`.
@@ -67,15 +66,16 @@ Each warmup and measurement run starts from the same grid. CPU times are taken w
 | `cuda-packed{32,64}:<program>` | Bit planes with one thread per word. A thread loads the words around its own. |
 | `cuda-warp{32,64}:<program>` | Bit planes with one thread per word, in which a thread loads only its own column of words and receives the neighbor counts of the adjacent columns from the adjacent threads of its warp. Offered for the programs that take neighbor counts, except Cyclic. |
 | `cuda-temporal32:<program>` | Bit planes with up to 8 steps per launch. A thread goes down the rows of its word and passes them through a pipeline with a stage per step, which it holds in registers, and gets the cells next to its word from the adjacent threads of its warp. |
+| `cuda-fujita64` | The multi-step Life kernel of Fujita, Nakano and Ito, as a reference: tiles of 64 x 64 cells with two rows per thread in registers, 8 steps per launch, and their Algorithm DOUBLE-WORD, which computes both rows at once. |
 
 The kernels with one step per launch load and store the whole grid for every step, and on a GPU that is what their time goes into, whatever the program is. The temporal layout takes that away, so that it is the layout in which the length of a program shows. It uses 32-bit words, with which the stages of its pipeline fit the registers of a thread; 64-bit words measured slower. `include/stencil/temporal.hpp` describes it.
 
 `<program>` is `<group>/<file>` for a program of the program directory, or one of two handwritten Life programs that serve as references:
 
-- `handwritten/gol-fujita` is the kernel of Fujita, Nakano and Ito (*Fast Simulation of Conway's Game of Life Using Bitwise Parallel Bulk Computation on a GPU*), which adds the eight neighbors with a tree of adders. It takes the neighbors themselves, like the programs of the `life` group.
+- `handwritten/gol-fujita` is Algorithm SINGLE-WORD of Fujita, Nakano and Ito (*Fast Simulation of Conway's Game of Life Using Bitwise Parallel Bulk Computation on a GPU*), which adds the eight neighbors with a tree of adders. It takes the neighbors themselves, like the programs of the `life` group.
 - `handwritten/gol-lut3` takes the neighbor counts, like the programs of the `gol` group, and is written directly as six three-input lookup tables (`lop3` instructions). The compiler fuses the gates of the other programs into such instructions by itself.
 
-All bit-plane kernels share one description of a kernel (a *variant*: the program, how its inputs are derived from the neighborhood, and the rule), see `include/stencil/packed.hpp`. The implementations register themselves in `src/cpu.cpp` and `src/cuda.cu`, and the benchmark and the tests take them from there.
+All bit-plane kernels but `cuda-fujita64` share one description of a kernel (a *variant*: the program, how its inputs are derived from the neighborhood, and the rule), see `include/stencil/packed.hpp`. The implementations register themselves in `src/cpu.cpp` and `src/cuda.cu`, and the benchmark and the tests take them from there.
 
 ## Add Programs
 
