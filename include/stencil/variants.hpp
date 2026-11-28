@@ -5,7 +5,7 @@
 
 #include <cstdint>
 
-// The kernel variants of this build: one per program in the program directory, plus a handwritten one.
+// The kernel variants of this build: one per program in the program directory, plus the handwritten ones.
 
 namespace stencil {
 
@@ -64,6 +64,39 @@ struct HandwrittenGolLut3 {
     static constexpr Rule rule{Automaton::life, 2};
 };
 
+// Life as in "Fast Simulation of Conway's Game of Life Using Bitwise Parallel Bulk Computation on a GPU" by
+// Fujita, Nakano and Ito: the eight neighbors are added by a tree of adders into a 4-bit count, of which the cells
+// with two or three live neighbors are selected. It is the usual handwritten kernel to compare the programs with.
+struct GolFujita {
+    static constexpr int input_count = 9;
+    static constexpr int output_count = 1;
+
+    template <typename Word>
+    STENCIL_HOST_DEVICE static void evaluate(const Word *inputs, Word *outputs) {
+        // Sums of pairs of neighbors, of two pairs each, and of all of them; the suffix is the bit of the sum.
+        const Word ab0 = inputs[1] ^ inputs[2], ab1 = inputs[1] & inputs[2];
+        const Word cd0 = inputs[3] ^ inputs[5], cd1 = inputs[3] & inputs[5];
+        const Word ef0 = inputs[8] ^ inputs[7], ef1 = inputs[8] & inputs[7];
+        const Word gh0 = inputs[6] ^ inputs[4], gh1 = inputs[6] & inputs[4];
+        const Word ad0 = ab0 ^ cd0, ad1 = ab1 ^ cd1 ^ (ab0 & cd0), ad2 = ab1 & cd1;
+        const Word eh0 = ef0 ^ gh0, eh1 = ef1 ^ gh1 ^ (ef0 & gh0), eh2 = ef1 & gh1;
+        const Word ah0 = ad0 ^ eh0;
+        const Word carry = ad0 & eh0;
+        const Word twos = ad1 ^ eh1;
+        const Word ah1 = carry ^ twos;
+        const Word four_or_more = ad2 | eh2 | (ad1 & eh1) | (carry & twos);
+        const Word two_or_three = ~four_or_more & ah1;
+        outputs[0] = (inputs[0] & ~ah0 & two_or_three) | (ah0 & two_or_three);
+    }
+};
+
+struct HandwrittenGolFujita {
+    using Program = GolFujita;
+    static constexpr const char *name = "handwritten/gol-fujita";
+    static constexpr InputEncoding encoding = InputEncoding::moore;
+    static constexpr Rule rule{Automaton::life, 2};
+};
+
 #define STENCIL_DECLARE_VARIANT(identifier, variant_name, dataset, state_count) \
     struct Variant_##identifier { \
         using Program = stencil_generated::Rule_##identifier; \
@@ -78,7 +111,7 @@ template <typename... Variants>
 struct VariantList {};
 
 #define STENCIL_VARIANT_TYPE(identifier, variant_name, dataset, state_count) Variant_##identifier,
-using AllVariants = VariantList<STENCIL_PROGRAMS(STENCIL_VARIANT_TYPE) HandwrittenGolLut3>;
+using AllVariants = VariantList<STENCIL_PROGRAMS(STENCIL_VARIANT_TYPE) HandwrittenGolLut3, HandwrittenGolFujita>;
 #undef STENCIL_VARIANT_TYPE
 
 }  // namespace stencil

@@ -42,12 +42,12 @@ Compare several Life programs on the CPU:
   --impl cpu-packed64:life/solver-27 --csv results.csv
 ```
 
-With a CUDA build, compare the per-cell kernel, both layouts of a solver program, and the handwritten LUT3 program:
+With a CUDA build, compare the per-cell kernel, both layouts of a solver program, and the handwritten programs:
 
 ```sh
 ./build/stencil_bench --rule life --width 8192 --height 8192 --iterations 100 --warmup 2 --runs 5 \
   --boundary wrap --impl cuda-naive --impl cuda-packed64:gol/solver --impl cuda-warp64:gol/solver \
-  --impl cuda-packed64:handwritten/gol-lut3
+  --impl cuda-packed64:handwritten/gol-lut3 --impl cuda-packed64:handwritten/gol-fujita
 ```
 
 A non-default state count of Excitable or Cyclic is selected with `--states`, for example `--rule cyclic --states 5 --impl cpu-packed32:cyclic-five/solver-15`.
@@ -66,7 +66,10 @@ Each warmup and measurement run starts from the same grid. CPU times are taken w
 | `cuda-packed{32,64}:<program>` | Bit planes with one thread per word. A thread loads the words around its own. |
 | `cuda-warp{32,64}:<program>` | Bit planes with one thread per word, in which a thread loads only its own column of words and receives the neighbor counts of the adjacent columns from the adjacent threads of its warp. Offered for the programs that take neighbor counts, except Cyclic. |
 
-`<program>` is `<group>/<file>` for a program of the program directory. `handwritten/gol-lut3` is a Life program written directly as six three-input lookup tables (`lop3` instructions). The compiler fuses the gates of the other programs into such instructions by itself, so it only serves as a reference.
+`<program>` is `<group>/<file>` for a program of the program directory, or one of two handwritten Life programs that serve as references:
+
+- `handwritten/gol-fujita` is the kernel of Fujita, Nakano and Ito (*Fast Simulation of Conway's Game of Life Using Bitwise Parallel Bulk Computation on a GPU*), which adds the eight neighbors with a tree of adders. It takes the neighbors themselves, like the programs of the `life` group.
+- `handwritten/gol-lut3` takes the neighbor counts, like the programs of the `gol` group, and is written directly as six three-input lookup tables (`lop3` instructions). The compiler fuses the gates of the other programs into such instructions by itself.
 
 All bit-plane kernels share one description of a kernel (a *variant*: the program, how its inputs are derived from the neighborhood, and the rule), see `include/stencil/packed.hpp`. The implementations register themselves in `src/cpu.cpp` and `src/cuda.cu`, and the benchmark and the tests take them from there.
 
