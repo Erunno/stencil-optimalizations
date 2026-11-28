@@ -69,6 +69,12 @@ inline constexpr int variant_bits = state_bits(Variant::rule.states);
 template <typename Word>
 inline constexpr unsigned word_bits = sizeof(Word) * 8;
 
+// Whether the counts of a compressed encoding are the same for every cell that asks for them, so that kernels can
+// share them between the cells. Cyclic counts the neighbors in the state that follows the one of the asking cell.
+template <typename Variant>
+inline constexpr bool shared_counts =
+    Variant::encoding == InputEncoding::compressed_moore && Variant::rule.automaton != Automaton::cyclic;
+
 // The bit planes of a grid: bit `x % word_bits` of word `(plane * height + y) * words_per_row + x / word_bits` is
 // bit `plane` of the cell (x, y). The unused bits of the last word of every row are zero, and kernels keep them so.
 template <typename Word>
@@ -245,37 +251,14 @@ STENCIL_HOST_DEVICE Word matching_lanes(const Word *cell, const Word *target, in
     return match;
 }
 
-// Computes the next state of the cells of one word.
+// Runs the program of a variant on the cells of every lane, given in the order of next_cell() as their bit planes.
 template <typename Variant, typename Word>
-STENCIL_HOST_DEVICE void packed_step_word(const PackedView<Word> &view, const WordStencil<Word> &stencil) {
+STENCIL_HOST_DEVICE void evaluate_cells(const Word (*cells)[variant_bits<Variant>], Word *outputs) {
     using Program = typename Variant::Program;
     constexpr int bits = variant_bits<Variant>;
     constexpr InputEncoding encoding = Variant::encoding;
     static_assert(Program::input_count == input_count(encoding, bits));
     static_assert(Program::output_count == bits);
-
-    // The cells of every lane in the order of next_cell(), each as its bit planes.
-    Word cells[9][bits];
-    constexpr int left_cells[3]{1, 4, 6};
-    constexpr int middle_cells[3]{2, 0, 7};
-    constexpr int right_cells[3]{3, 5, 8};
-    // A loop over many planes left in place would keep the CPU loop over the words from being vectorized.
-#if defined(__GNUC__) && !defined(__CUDACC__)
-#pragma GCC unroll 16
-#endif
-    for (int plane = 0; plane < bits; ++plane) {
-        const Word *words = view.input + static_cast<std::size_t>(plane) * view.plane_words;
-        for (int row = 0; row < 3; ++row) {
-            const Word *row_words = words + stencil.rows[row];
-            const Word middle = row_words[stencil.word] & stencil.row_masks[row];
-            const Word left = (row_words[stencil.left] >> stencil.left_shift) & stencil.left_mask &
-                              stencil.row_masks[row];
-            const Word right = row_words[stencil.right] & stencil.right_mask & stencil.row_masks[row];
-            cells[left_cells[row]][plane] = (middle << 1) | left;
-            cells[middle_cells[row]][plane] = middle;
-            cells[right_cells[row]][plane] = (middle >> 1) | (right << stencil.right_shift);
-        }
-    }
 
     Word inputs[Program::input_count];
     if constexpr (encoding == InputEncoding::moore) {
@@ -313,9 +296,36 @@ STENCIL_HOST_DEVICE void packed_step_word(const PackedView<Word> &view, const Wo
         }
         for (int plane = 0; plane < bits; ++plane) inputs[center_input + plane] = cells[0][plane];
     }
-
-    Word outputs[bits];
     Program::template evaluate<Word>(inputs, outputs);
+}
+
+// Computes the next state of the cells of one word.
+template <typename Variant, typename Word>
+STENCIL_HOST_DEVICE void packed_step_word(const PackedView<Word> &view, const WordStencil<Word> &stencil) {
+    constexpr int bits = variant_bits<Variant>;
+    Word cells[9][bits];
+    constexpr int left_cells[3]{1, 4, 6};
+    constexpr int middle_cells[3]{2, 0, 7};
+    constexpr int right_cells[3]{3, 5, 8};
+    // A loop over many planes left in place would keep the CPU loop over the words from being vectorized.
+#if defined(__GNUC__) && !defined(__CUDACC__)
+#pragma GCC unroll 16
+#endif
+    for (int plane = 0; plane < bits; ++plane) {
+        const Word *words = view.input + static_cast<std::size_t>(plane) * view.plane_words;
+        for (int row = 0; row < 3; ++row) {
+            const Word *row_words = words + stencil.rows[row];
+            const Word middle = row_words[stencil.word] & stencil.row_masks[row];
+            const Word left = (row_words[stencil.left] >> stencil.left_shift) & stencil.left_mask &
+                              stencil.row_masks[row];
+            const Word right = row_words[stencil.right] & stencil.right_mask & stencil.row_masks[row];
+            cells[left_cells[row]][plane] = (middle << 1) | left;
+            cells[middle_cells[row]][plane] = middle;
+            cells[right_cells[row]][plane] = (middle >> 1) | (right << stencil.right_shift);
+        }
+    }
+    Word outputs[bits];
+    evaluate_cells<Variant>(cells, outputs);
     for (int plane = 0; plane < bits; ++plane) {
         view.output[static_cast<std::size_t>(plane) * view.plane_words + stencil.rows[1] + stencil.word] =
             outputs[plane] & stencil.output_mask;

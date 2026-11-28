@@ -1,8 +1,10 @@
 #include "stencil/implementation.hpp"
 #include "stencil/packed.hpp"
+#include "stencil/temporal.hpp"
 #include "stencil/variants.hpp"
 #include "stencil/warp.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <iostream>
@@ -17,28 +19,31 @@ using namespace stencil;
 
 constexpr std::array<std::size_t, 12> widths{1, 2, 3, 31, 32, 33, 63, 64, 65, 129, 193, 257};
 constexpr std::array<std::size_t, 3> heights{1, 2, 5};
-constexpr std::array<std::size_t, 4> iteration_counts{0, 1, 2, 5};
 
-// Calls check(grid, border, iterations, expected) for random grids of the sizes above.
+// Calls check(grid, border, iterations, expected) for a random grid of the given size.
+template <typename Check>
+void check_case(Rule rule, std::mt19937 &random, Border border, std::size_t width, std::size_t height,
+                std::initializer_list<std::size_t> iteration_list, Check check) {
+    Grid grid{width, height, std::vector<std::uint32_t>(width * height)};
+    for (auto &cell : grid.cells) cell = random() % rule.states;
+    for (const auto iterations : iteration_list) {
+        try {
+            check(grid, border, iterations, evolve_reference(grid, rule, border, iterations));
+        } catch (const std::exception &error) {
+            throw std::runtime_error(std::string(error.what()) + " at width " + std::to_string(width) + ", height " +
+                                     std::to_string(height) + ", iterations " + std::to_string(iterations) +
+                                     (border == Border::wrap ? ", wrapped" : ", zero border"));
+        }
+    }
+}
+
+// Checks random grids of the sizes above.
 template <typename Check>
 void for_each_case(Rule rule, Check check) {
     std::mt19937 random(137);
     for (const auto border : {Border::zero, Border::wrap}) {
         for (const auto width : widths) {
-            for (const auto height : heights) {
-                Grid grid{width, height, std::vector<std::uint32_t>(width * height)};
-                for (auto &cell : grid.cells) cell = random() % rule.states;
-                for (const auto iterations : iteration_counts) {
-                    try {
-                        check(grid, border, iterations, evolve_reference(grid, rule, border, iterations));
-                    } catch (const std::exception &error) {
-                        throw std::runtime_error(std::string(error.what()) + " at width " + std::to_string(width) +
-                                                 ", height " + std::to_string(height) + ", iterations " +
-                                                 std::to_string(iterations) +
-                                                 (border == Border::wrap ? ", wrapped" : ", zero border"));
-                    }
-                }
-            }
+            for (const auto height : heights) check_case(rule, random, border, width, height, {0, 1, 2, 5}, check);
         }
     }
 }
@@ -161,24 +166,115 @@ void check_warp() {
     });
 }
 
+// Follows a tile of the temporal layout on the host, with the threads of its warp side by side. `stored` counts
+// how many times the tiles store a word.
+template <typename Variant, typename Word>
+void advance_tile(const TemporalView<Word> &view, std::uint32_t column, std::uint32_t top, std::uint32_t rows,
+                  std::vector<int> &stored) {
+    constexpr int bits = variant_bits<Variant>;
+    constexpr int exchanged = exchanged_planes<Variant>;
+    std::array<TileThread<Word>, tile_threads> threads;
+    for (std::uint32_t lane = 0; lane < tile_threads; ++lane) threads[lane] = tile_thread(view, column, lane);
+    std::vector<std::array<TileStage<Variant, Word>, tile_threads>> stages(view.steps);
+    std::uint32_t row = first_tile_row(view, top);
+    for (std::uint32_t index = 0; index < rows + 2 * view.steps; ++index) {
+        Word cells[tile_threads][bits];
+        for (std::uint32_t lane = 0; lane < tile_threads; ++lane) {
+            load_tile_row<Variant>(view, threads[lane], row, cells[lane]);
+        }
+        row = next_tile_row(view, row);
+        for (std::uint32_t step = 0; step < view.steps; ++step) {
+            Word planes[tile_threads][exchanged];
+            for (std::uint32_t lane = 0; lane < tile_threads; ++lane) {
+                exchanged_tile_planes<Variant>(cells[lane], planes[lane]);
+            }
+            const bool inside = view.grid.wrap || top - view.steps + index - step - 1 < view.grid.height;
+            for (std::uint32_t lane = 0; lane < tile_threads; ++lane) {
+                // The first and the last thread of a warp get their own values, as from a warp shuffle.
+                const std::uint32_t previous = lane == 0 ? lane : lane - 1;
+                const std::uint32_t following = lane + 1 == tile_threads ? lane : lane + 1;
+                std::uint32_t left[exchanged];
+                std::uint32_t right[exchanged];
+                for (int plane = 0; plane < exchanged; ++plane) {
+                    left[plane] = last_cells(planes[previous][plane], threads[previous]);
+                    right[plane] = first_cells(planes[following][plane]);
+                }
+                TileStage<Variant, Word> &stage = stages[step][lane];
+                const TileRow<Variant, Word> below =
+                    tile_row<Variant>(cells[lane], planes[lane], left, right, threads[lane]);
+                step_tile_row<Variant>(stage.above, stage.at, below, cells[lane]);
+                for (int plane = 0; plane < bits; ++plane) cells[lane][plane] &= inside ? threads[lane].mask : Word{0};
+                stage.above = stage.at;
+                stage.at = below;
+            }
+        }
+        if (index < 2 * view.steps) continue;
+        for (std::uint32_t lane = 0; lane < tile_threads; ++lane) {
+            if (threads[lane].stores) {
+                const std::uint32_t stored_row = top + index - 2 * view.steps;
+                store_tile_row<Variant>(view, threads[lane], stored_row, cells[lane]);
+                ++stored[std::size_t{stored_row} * view.grid.words_per_row + threads[lane].word];
+            }
+        }
+    }
+}
+
+template <typename Variant, typename Word>
+void check_temporal() {
+    const auto check = [](const Grid &grid, Border border, std::size_t iterations, const Grid &expected) {
+        PackedGrid<Word> packed = pack_grid<Word>(grid, Variant::rule);
+        std::vector<Word> next(packed.words.size());
+        for (std::size_t remaining = iterations; remaining > 0;) {
+            const TemporalView<Word> view =
+                temporal_view<Variant>(packed, packed.words.data(), next.data(), border, remaining);
+            // The tiles run at once on a GPU, so each word must be stored by one of them.
+            std::vector<int> stored(view.grid.plane_words);
+            for (std::uint32_t top = 0; top < view.grid.height; top += temporal_tile_rows) {
+                const std::uint32_t rows = std::min(temporal_tile_rows, view.grid.height - top);
+                for (std::uint32_t column = 0; column * tile_words(view) < view.grid.words_per_row; ++column) {
+                    advance_tile<Variant>(view, column, top, rows, stored);
+                }
+            }
+            if (std::count(stored.begin(), stored.end(), 1) != static_cast<std::ptrdiff_t>(stored.size())) {
+                throw std::runtime_error("The tiles do not store every word once");
+            }
+            packed.words.swap(next);
+            remaining -= view.steps;
+        }
+        if (packed.words != pack_grid<Word>(expected, Variant::rule).words) {
+            throw std::runtime_error("Temporal layout mismatch");
+        }
+    };
+    for_each_case(Variant::rule, check);
+    // Several tiles next to and below each other, and launches of all the steps and of some.
+    std::mt19937 random(31);
+    const std::size_t steps = temporal_stages<Variant, Word>;
+    for (const auto border : {Border::zero, Border::wrap}) {
+        check_case(Variant::rule, random, border, 30 * word_bits<Word> + 70, 3, {steps, steps + 1}, check);
+        check_case(Variant::rule, random, border, 70, temporal_tile_rows + 3, {steps, 2 * steps + 1}, check);
+    }
+}
+
 template <typename Variant>
-void check_warp_layout() {
+void check_layouts() {
     if constexpr (supports_warp_layout<Variant>) {
         check_warp<Variant, std::uint32_t>();
         check_warp<Variant, std::uint64_t>();
     }
+    check_temporal<Variant, std::uint32_t>();
+    check_temporal<Variant, std::uint64_t>();
 }
 
 template <typename Variant>
 void check_variant() {
     check_packed<Variant, std::uint32_t>();
     check_packed<Variant, std::uint64_t>();
-    check_warp_layout<Variant>();
+    check_layouts<Variant>();
 }
 
 template <typename... Variants>
-void check_warp_layouts(VariantList<Variants...>) {
-    (..., check_warp_layout<Variants>());
+void check_layouts(VariantList<Variants...>) {
+    (..., check_layouts<Variants>());
 }
 
 }  // namespace
@@ -202,7 +298,7 @@ int main() {
         check_variant<OracleVariant<InputEncoding::compressed_moore, Automaton::cyclic, 5>>();
         check_variant<OracleVariant<InputEncoding::compressed_moore, Automaton::cyclic, 32>>();
 
-        // The programs of this build, as registered and in the warp layout.
+        // The programs of this build, as registered and in the layouts of the GPU.
         for (const auto &implementation : cpu_implementations()) {
             if (!implementation.rule) continue;
             try {
@@ -215,7 +311,7 @@ int main() {
                 throw std::runtime_error(implementation.name + ": " + error.what());
             }
         }
-        check_warp_layouts(AllVariants{});
+        check_layouts(AllVariants{});
         std::cout << "Packed automata tests passed\n";
         return 0;
     } catch (const std::exception &error) {

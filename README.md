@@ -42,12 +42,13 @@ Compare several Life programs on the CPU:
   --impl cpu-packed64:life/solver-27 --csv results.csv
 ```
 
-With a CUDA build, compare the per-cell kernel, both layouts of a solver program, and the handwritten programs:
+With a CUDA build, compare the per-cell kernel, the layouts of a solver program, and the handwritten programs:
 
 ```sh
-./build/stencil_bench --rule life --width 8192 --height 8192 --iterations 100 --warmup 2 --runs 5 \
+./build/stencil_bench --rule life --width 8192 --height 8192 --iterations 160 --warmup 2 --runs 5 \
   --boundary wrap --impl cuda-naive --impl cuda-packed64:gol/solver --impl cuda-warp64:gol/solver \
-  --impl cuda-packed64:handwritten/gol-lut3 --impl cuda-packed64:handwritten/gol-fujita
+  --impl cuda-temporal32:gol/solver --impl cuda-packed64:handwritten/gol-lut3 \
+  --impl cuda-packed64:handwritten/gol-fujita
 ```
 
 A non-default state count of Excitable or Cyclic is selected with `--states`, for example `--rule cyclic --states 5 --impl cpu-packed32:cyclic-five/solver-15`.
@@ -65,6 +66,9 @@ Each warmup and measurement run starts from the same grid. CPU times are taken w
 | `cpu-packed{32,64}:<program>` | Bit planes in 32-bit or 64-bit words on one core. The loop over the words of a row is vectorized by the compiler. |
 | `cuda-packed{32,64}:<program>` | Bit planes with one thread per word. A thread loads the words around its own. |
 | `cuda-warp{32,64}:<program>` | Bit planes with one thread per word, in which a thread loads only its own column of words and receives the neighbor counts of the adjacent columns from the adjacent threads of its warp. Offered for the programs that take neighbor counts, except Cyclic. |
+| `cuda-temporal32:<program>` | Bit planes with up to 8 steps per launch. A thread goes down the rows of its word and passes them through a pipeline with a stage per step, which it holds in registers, and gets the cells next to its word from the adjacent threads of its warp. |
+
+The kernels with one step per launch load and store the whole grid for every step, and on a GPU that is what their time goes into, whatever the program is. The temporal layout takes that away, so that it is the layout in which the length of a program shows. It uses 32-bit words, with which the stages of its pipeline fit the registers of a thread; 64-bit words measured slower. `include/stencil/temporal.hpp` describes it.
 
 `<program>` is `<group>/<file>` for a program of the program directory, or one of two handwritten Life programs that serve as references:
 

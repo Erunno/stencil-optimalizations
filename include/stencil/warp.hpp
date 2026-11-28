@@ -12,10 +12,8 @@
 
 namespace stencil {
 
-// The counts must not depend on the cell that asks for them, which rules out Cyclic.
 template <typename Variant>
-inline constexpr bool supports_warp_layout =
-    Variant::encoding == InputEncoding::compressed_moore && Variant::rule.automaton != Automaton::cyclic;
+inline constexpr bool supports_warp_layout = shared_counts<Variant>;
 
 // Loads the words above, at and below word `word` of row `row` as cells[vertical position][plane]. The word may
 // also be the one after the row or, as std::uint32_t(-1), the one before it. These are the first and the last word
