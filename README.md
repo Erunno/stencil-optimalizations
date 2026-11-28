@@ -68,6 +68,19 @@ The kernels with one step per launch load and store the whole grid for every ste
 
 All bit-plane kernels but `cuda-fujita64` share one description of a kernel (a *variant*: the program, how its inputs are derived from the neighborhood, and the rule), see `include/stencil/packed.hpp`. The implementations register themselves in `src/cpu.cpp` and `src/cuda.cu`, and the benchmark and the tests take them from there.
 
+## Comparison
+
+`scripts/compare.py` measures every GPU implementation of every rule on grids that are large enough to keep a GPU busy and prints, for each rule, a table of all of them and the best configuration of each method:
+
+```sh
+scripts/compare.py --bench build/stencil_bench --csv results.csv
+scripts/compare.py --report results.csv     # the tables of earlier measurements
+```
+
+The setup follows the evaluation of Brabec, Klepl and Kruliš, [*Improving cellular automata performance with bit-planes encoding and bitwise vectorization*](https://doi.org/10.1016/j.parco.2026.103226), and the scripts of its [replication package](https://github.com/matyas-brabec/2026-cellato-journal). The grids are 8192 x 8192 cells with 256 steps and 16384 x 16384 cells with 128 steps, measured in five rounds after a warm-up, with the implementations taking turns in every round. The baseline is `cuda-naive`, one thread per cell. The methods are the bit planes with one step per launch (`cuda-packed` and `cuda-warp`) and the temporal layout, each with the constructed programs (`circuit`) and with the solver's, and the program, the layout and the word size are the configurations among which the best one counts. The summary gives the times per cell update and the speedups over the baseline with their geometric mean.
+
+`--rules` and `--sizes` select a part of this, `--cpu` adds the bit-plane kernels of the CPU, and `--passes` repeats everything and takes the better pass, which helps on a GPU that a desktop uses as well. `--cellato <executable>` also runs the configurations of [Cellato](https://github.com/ParaCoToUl/cellato) that the paper found the best for the rules that it shares with this project. The baseline needs 8 bytes of GPU memory per cell, 2 GiB for the larger grid; a grid that it does not fit is measured without it. Everything with Cellato takes about three quarters of an hour on an RTX 3060 Ti. The tables give the spread of the rounds of every measurement and warn when many of them disagree, which is what a GPU that is busy with something else looks like.
+
 ## Add Programs
 
 Each subdirectory of `programs/` is a group. Its `rule.json` names one of the solver's datasets and the state count, and every `.txt` file next to it is a program in the solver's format:
