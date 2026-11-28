@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.21)
+cmake_minimum_required(VERSION 3.28)
 project(stencil_bench LANGUAGES CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -33,18 +33,24 @@ if(STENCIL_ENABLE_CUDA)
   set(CMAKE_CUDA_STANDARD_REQUIRED ON)
 endif()
 
-# The solver project is either the parent directory (this repository is its submodule) or a sibling checkout.
-set(STENCIL_SOLVER_HINTS "${CMAKE_CURRENT_SOURCE_DIR}/.." "${CMAKE_CURRENT_SOURCE_DIR}/../SAT-network")
-find_program(SAT_SYNTH_CODEGEN sat_synth_codegen HINTS ${STENCIL_SOLVER_HINTS} PATH_SUFFIXES build/release
-             DOC "Path to the host sat_synth_codegen executable")
-find_path(SAT_SYNTH_DATASET_DIR gol.json HINTS ${STENCIL_SOLVER_HINTS} PATH_SUFFIXES cpp/datasets
-          NO_DEFAULT_PATH DOC "Path to the solver dataset specifications")
+# The solver project provides sat_synth_codegen, the host generator that verifies the programs and emits the
+# kernels, and the specifications of the datasets. FETCHCONTENT_SOURCE_DIR_SAT_NETWORK selects a checkout of it in
+# place of the commit below. The solver has this repository as its submodule, which is not fetched, and its own
+# tests stay out of this build.
+include(FetchContent)
+FetchContent_Declare(
+  sat_network
+  GIT_REPOSITORY https://github.com/jiriklepl/SAT-network.git
+  GIT_TAG        ab4b89e644f05ba519e912515b577bc3a3bfbe20
+  GIT_SUBMODULES ""
+  EXCLUDE_FROM_ALL
+)
+set(BUILD_TESTING OFF)
+FetchContent_MakeAvailable(sat_network)
+unset(BUILD_TESTING)
+set(STENCIL_DATASET_DIR "${sat_network_SOURCE_DIR}/cpp/datasets")
 set(STENCIL_PROGRAM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/programs"
     CACHE PATH "Directory containing automaton program groups")
-if(NOT SAT_SYNTH_CODEGEN OR NOT SAT_SYNTH_DATASET_DIR)
-  message(FATAL_ERROR "Build sat_synth_codegen in the solver project first, or set SAT_SYNTH_CODEGEN to the "
-                      "executable and SAT_SYNTH_DATASET_DIR to the solver's cpp/datasets directory")
-endif()
 
 # Every <group>/<program>.txt becomes a generated header with one program, and an entry of STENCIL_PROGRAMS.
 set(STENCIL_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -81,10 +87,10 @@ foreach(group_file IN LISTS STENCIL_GROUPS)
     set(header "${STENCIL_GENERATED_DIR}/${program_id}.hpp")
     add_custom_command(
       OUTPUT "${header}"
-      COMMAND "${CMAKE_COMMAND}" -E env "SAT_SYNTH_DATASETS_DIR=${SAT_SYNTH_DATASET_DIR}"
-              "${SAT_SYNTH_CODEGEN}" --dataset "${dataset}" --states "${states}"
+      COMMAND "${CMAKE_COMMAND}" -E env "SAT_SYNTH_DATASETS_DIR=${STENCIL_DATASET_DIR}"
+              $<TARGET_FILE:sat_synth_codegen> --dataset "${dataset}" --states "${states}"
               --program "${program}" --name "${program_id}" --output "${header}"
-      DEPENDS "${program}" "${group_file}" "${SAT_SYNTH_CODEGEN}" "${SAT_SYNTH_DATASET_DIR}/${dataset}.json"
+      DEPENDS "${program}" "${group_file}" sat_synth_codegen "${STENCIL_DATASET_DIR}/${dataset}.json"
       COMMENT "Verifying and generating ${group_name}/${program_name}"
       VERBATIM)
     list(APPEND STENCIL_GENERATED_HEADERS "${header}")
@@ -152,8 +158,8 @@ if(BUILD_TESTING)
     add_test(NAME stencil_benchmark_incompatible COMMAND stencil_bench --rule fire --impl cpu-packed32:gol/solver)
     set_tests_properties(stencil_benchmark_incompatible PROPERTIES WILL_FAIL TRUE)
     add_test(NAME stencil_codegen_rejects_wrong_rule
-             COMMAND "${CMAKE_COMMAND}" -E env "SAT_SYNTH_DATASETS_DIR=${SAT_SYNTH_DATASET_DIR}"
-                     "${SAT_SYNTH_CODEGEN}" --dataset maze-compressed --states 2
+             COMMAND "${CMAKE_COMMAND}" -E env "SAT_SYNTH_DATASETS_DIR=${STENCIL_DATASET_DIR}"
+                     $<TARGET_FILE:sat_synth_codegen> --dataset maze-compressed --states 2
                      --program "${STENCIL_PROGRAM_DIR}/gol/solver.txt" --name wrong
                      --output "${CMAKE_CURRENT_BINARY_DIR}/wrong-rule.hpp")
     set_tests_properties(stencil_codegen_rejects_wrong_rule PROPERTIES WILL_FAIL TRUE)

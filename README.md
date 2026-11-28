@@ -7,22 +7,13 @@ This repository holds two benchmark programs:
 
 ## Build
 
-`stencil_bench` needs the solver project only for its host generator, `sat_synth_codegen`, which verifies every program against the specification of its automaton and emits the kernel body. The solver itself does not run during the build. Build the generator in the solver project first:
-
-```sh
-cmake --preset release
-cmake --build --preset release --target sat_synth_codegen -j2
-```
-
-Then configure and build this project:
-
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j2
 ctest --test-dir build --output-on-failure
 ```
 
-The generator and the dataset specifications are looked up in `build/release` and `cpp/datasets` of the parent directory (this repository as a submodule of the solver) and of a sibling `SAT-network` checkout. Set `SAT_SYNTH_CODEGEN` and `SAT_SYNTH_DATASET_DIR` when they are elsewhere, and `STENCIL_PROGRAM_DIR` to use another set of programs.
+`stencil_bench` needs the solver project for its host generator, `sat_synth_codegen`, which verifies every program against the specification of its automaton and emits the kernel body, and for these specifications. The configuration fetches the solver at the commit that `CMakeLists.txt` names and the build compiles the generator, which takes what the solver takes: a compiler for C++26, Z3, and the libraries that the solver fetches in turn. The solver itself is neither built nor run. To build against a checkout of the solver instead, set `-DFETCHCONTENT_SOURCE_DIR_SAT_NETWORK=<path>`. `STENCIL_PROGRAM_DIR` selects another set of programs.
 
 CUDA is enabled automatically when a CUDA compiler is found. Set `-DSTENCIL_ENABLE_CUDA=OFF` for a host-only build or `-DSTENCIL_ENABLE_CUDA=ON` to require CUDA. CUDA builds need a toolkit supporting C++20 and a compatible host compiler; set `CMAKE_CUDA_ARCHITECTURES` for the target GPU when necessary. GPU tests are skipped when there is no device. The CPU implementations are compiled with `-march=native`, which `-DSTENCIL_NATIVE=OFF` turns off.
 
@@ -85,7 +76,7 @@ Each subdirectory of `programs/` is a group. Its `rule.json` names one of the so
 {"dataset": "cyclic-compressed", "states": 5}
 ```
 
-Every file becomes the implementations named after its group and file stem. Group and file names may contain letters, digits, underscores, and hyphens. For example, another solver result for GoL is added to the existing group with
+Every file becomes the implementations named after its group and file stem. Group and file names may contain letters, digits, underscores, and hyphens. For example, another result of the solver, built in its own project, is added to the existing GoL group with
 
 ```sh
 build/release/sat_synth_cpp --dataset gol --cegis --seed 7 > programs/gol/seed7.txt
