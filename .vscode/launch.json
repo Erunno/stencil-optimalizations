@@ -5,7 +5,7 @@
         "name": "Launch Stencils",
         "type": "cppdbg",
         "request": "launch",
-        "program": "${workspaceFolder}/build/src/stencils",
+        "program": "${workspaceFolder}/gol-experiments/build/src/stencils",
         "args": [],
         "stopAtEntry": false,
         "cwd": "${workspaceFolder}",

@@ -1,7 +1,4 @@
-# stencils, the original Game of Life experiment runner. The sources next to this file belong to stencil_bench
-# and are built by the top-level CMakeLists.txt.
 include(FetchContent)
-enable_language(CUDA)
 find_package(CUDAToolkit REQUIRED)
 
 FetchContent_Declare(

@@ -12,7 +12,8 @@ profile-upload.sh
 .envrc
 experiments-outputs/
 _test/
-*/__pycache__/
+__pycache__/
 rel_work/
 out
 __tmp_working_line_graph*
+comparison.csv

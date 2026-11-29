@@ -1,9 +1,8 @@
 # Cellular Automaton Benchmarks
 
-This repository holds two benchmark programs:
+`stencil_bench` compares scalar, bit-packed CPU, and bit-packed CUDA implementations of the Life/GoL, Maze, Brian, Fire, Wire, Excitable, and Cyclic cellular automata. Its bit-packed kernels are generated from boolean programs found by the [`sat_synth_cpp`](https://github.com/jiriklepl/SAT-network) solver.
 
-- `stencil_bench` compares scalar, bit-packed CPU, and bit-packed CUDA implementations of the Life/GoL, Maze, Brian, Fire, Wire, Excitable, and Cyclic cellular automata. Its bit-packed kernels are generated from boolean programs found by the [`sat_synth_cpp`](https://github.com/jiriklepl/SAT-network) solver. Most of this document is about it.
-- `stencils` is the original collection of Game of Life experiments (tiling, temporal blocking, warp exchange, AN5D, and related work). See [The Game of Life experiment runner](#the-game-of-life-experiment-runner).
+The repository started as a collection of Game of Life experiments (tiling, temporal blocking, warp exchange, AN5D, and related work) with their measurements. These are a separate project in [`gol-experiments/`](gol-experiments/README.md), and the rest of this document is about `stencil_bench`.
 
 ## Build
 
@@ -107,14 +106,3 @@ The generator rejects malformed programs, incorrect dataset matches, invalid sta
 The datasets come in two kinds. The plain ones (`life`, `maze`, `brian`, `wire`, `excitable`, `cyclic`, and `fire` with its four-cell neighborhood) take the bit planes of the neighboring cells as inputs. The compressed ones (`gol` and `*-compressed`) take, for each of the three columns of the neighborhood, the number of neighbors in the state that the rule looks for, and the kernel counts these before it runs the program. For Excitable and Cyclic, the state count of the group must be the one that the program was synthesized for. Custom dataset mappings, the partial `gol1`/`gol2` subcircuits, Fluid, Traffic, and Critters are not supported.
 
 The bundled programs named `circuit` are gate networks constructed by the solver project without a search, and the ones named `solver-<instructions>` (and `gol/solver`) are results of the solver and its post-processor. `gol/human` is the solver project's `gol-human.txt`.
-
-## The Game of Life experiment runner
-
-`stencils`, the original experiment runner of this repository, is built separately. It requires CUDA and fetches `cxxopts`:
-
-```sh
-./compile.sh                # configures with -DSTENCIL_BUILD_LEGACY=ON -DSTENCIL_BUILD_BENCH=OFF and builds build/src/stencils
-./run.sh                    # builds and runs gol-run-with-defaults.sh
-```
-
-Its sources are `src/main.cpp` and the `algorithms`, `infrastructure`, and `debug_utils` directories under `src/`; the options are documented in `gol-run-with-defaults.sh`. Both programs can be built into one build directory by turning both `STENCIL_BUILD_LEGACY` and `STENCIL_BUILD_BENCH` on.

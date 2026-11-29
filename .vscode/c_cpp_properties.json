@@ -5,7 +5,7 @@
       "name": "Linux",
       "includePath": [
         "${workspaceFolder}/**",
-        "${workspaceFolder}/build/_deps/cxxopts-src/include"
+        "${workspaceFolder}/gol-experiments/build/_deps/cxxopts-src/include"
       ],
       "defines": [],
       "compilerPath": "/usr/bin/gcc",
