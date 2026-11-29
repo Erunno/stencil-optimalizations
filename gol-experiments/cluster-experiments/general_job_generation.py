@@ -1,4 +1,5 @@
 import itertools
+import os
 import random
 
 SCRIPT_EXE = '$EXECUTABLE'
@@ -88,6 +89,7 @@ def write_to_files(folder, lines, template_name, workers_count):
     parts = workers_count
     filenames = f'./{folder}/_scripts/{template_name}--part_{"{i}"}.sh'
     file_prefix = '#!/bin/bash\n\n'
+    os.makedirs(os.path.dirname(filenames), exist_ok=True)
 
     for i in range(parts):
         fname = filenames.replace('{i}', str(i + 1))

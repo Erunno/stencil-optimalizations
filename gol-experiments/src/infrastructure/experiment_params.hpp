@@ -2,6 +2,7 @@
 #define INFRASTRUCTURE_EXPERIMENT_PARAMS_HPP
 
 #include <cstddef>
+#include <cstdint>  // for cxxopts.hpp, which uses its types without including it
 #include <iostream>
 #include <sstream>
 #include <string>

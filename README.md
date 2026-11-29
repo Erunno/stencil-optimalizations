@@ -2,7 +2,7 @@
 
 `stencil_bench` compares scalar, bit-packed CPU, and bit-packed CUDA implementations of the Life/GoL, Maze, Brian, Fire, Wire, Excitable, and Cyclic cellular automata. Its bit-packed kernels are generated from boolean programs found by the [`sat_synth_cpp`](https://github.com/jiriklepl/SAT-network) solver.
 
-The repository started as a collection of Game of Life experiments (tiling, temporal blocking, warp exchange, AN5D, and related work) with their measurements. These are a separate project in [`gol-experiments/`](gol-experiments/README.md), and the rest of this document is about `stencil_bench`.
+The repository started as a collection of Game of Life experiments (tiling, temporal blocking, warp exchange, and kernels of related work). These are a separate project in [`gol-experiments/`](gol-experiments/README.md), and the rest of this document is about `stencil_bench`.
 
 ## Layout
 

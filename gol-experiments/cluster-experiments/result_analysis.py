@@ -11,6 +11,7 @@ ARCHITECTURES = ['hopper', 'ampere', 'volta']
 BASE_DIR = './final-measurements/{architecture}'
 
 GRAPH_DIR = './generated-graphs'
+os.makedirs(GRAPH_DIR, exist_ok=True)
 
 # MODE='png'
 MODE='pdf'
@@ -77,8 +78,6 @@ class LegendNames:
             'gol-cuda-local-one-cell-64--bit-tiles_glider-gun': 'CUDA Local Bit Tiles 64 Glider Gun',
             'gol-cuda-local-one-cell-64--bit-tiles_spacefiller': 'CUDA Local Bit Tiles 64 Spacefiller',
 
-            'an5d': 'AN5D',
-
         }
 
 
@@ -95,8 +94,6 @@ class LegendNames:
             'gol-cuda-naive_char': 'Baseline (char)',
             'gol-cuda-naive_int': 'Baseline (int)',
             
-            'an5d': 'AN5D',
-
             'gol-cuda-local-one-cell-cols-64': 'Optimized Linear 64-bit',
             'gol-cuda-local-one-cell-64--bit-tiles': 'Optimized Tiled 64-bit',
             'gol-cuda-local-one-cell-64--bit-tiles_no-work': 'Optimized Tiled 64-bit (Optimal)',
@@ -135,8 +132,6 @@ class ALG_LIST:
 
     cuda_local_one_cell_bit_tiles_32 =   [(ra.Key.algorithm_name, 'gol-cuda-local-one-cell-32--bit-tiles')]
     cuda_local_one_cell_bit_tiles_64 =   [(ra.Key.algorithm_name, 'gol-cuda-local-one-cell-64--bit-tiles')]
-
-    cuda_an5d =   [(ra.Key.algorithm_name, 'an5d')]
 
     eff_baseline = [(ra.Key.algorithm_name, 'eff-baseline')]
     eff_baseline_shm = [(ra.Key.algorithm_name, 'eff-baseline-shm')]
@@ -512,9 +507,6 @@ def print_stats(results):
     sota_packed_32 = results.get_experiments_with([(ra.Key.algorithm_name, 'eff-sota-packed-32'), (ra.Key.grid_dimensions, grid)])[0]
     sota_packed_32_val = sota_packed_32.get_measurement_set().get_mean(lambda m: m.compute_runtime_per_cell_per_iter())
 
-    and5 = results.get_experiments_with([(ra.Key.algorithm_name, 'an5d'), (ra.Key.grid_dimensions, grid)])[0]
-    and5_val = and5.get_measurement_set().get_mean(lambda m: m.compute_runtime_per_cell_per_iter())
-
     bitwise_tiles_64 = results.get_experiments_with([(ra.Key.algorithm_name, 'gol-cuda-naive-bitwise-tiles-64'), (ra.Key.grid_dimensions, grid)])[0]
     bitwise_tiles_64_val = bitwise_tiles_64.get_measurement_set().get_mean(lambda m: m.compute_runtime_per_cell_per_iter())
 
@@ -538,11 +530,9 @@ def print_stats(results):
     
     print(f'base case (no work reduction) speedup over best naive: {naive_char_val / bitwise_tiles_64_val:.2f} x')
     print(f'base case (no work reduction) speedup over best sota: {sota_packed_32_val / bitwise_tiles_64_val:.2f} x')
-    print(f'base case (no work reduction) speedup over AN5D: {and5_val / bitwise_tiles_64_val:.2f} x')
 
     print(f'work reduction (no work) speedup over best naive: {naive_char_val / local_tiles_66_val:.2f} x')
     print(f'work reduction (no work) speedup over best sota: {sota_packed_32_val / local_tiles_66_val:.2f} x')
-    print(f'work reduction (no work) speedup over AN5D: {and5_val / local_tiles_66_val:.2f} x')
 
     print(f'work reduction tiles (full work) slowdown over base: {local_tiles_full_work_val / bitwise_tiles_64_val:.2f} x')
     print(f'work reduction cols (full work) slowdown over base: {local_cols_full_work_val / bitwise_cols_64_val:.2f} x')
@@ -555,12 +545,6 @@ def print_stats(results):
     
     print(f'best "optimized" over baseline: {naive_char_val / local_tiles_no_work_val:.2f}')
     print(f'best "optimized" over sota: {sota_packed_32_val / local_tiles_no_work_val:.2f}')
-
-    print(f'best "core" over best "an5d": {and5_val / bitwise_tiles_64_val:.2f}')
-    print(f'best "optimized" over best "an5d": {and5_val / local_tiles_no_work_val:.2f}')
-
-    print(f'an5d over char baseline: {naive_char_val / and5_val:.2f}')
-    print(f'an5d over int baseline: {naive_int_val / and5_val:.2f}')
 
 
 
@@ -593,8 +577,6 @@ for architecture in ARCHITECTURES:
             (ALG_LIST.cuda_naive_int, 'tab:pink', 's', '--'),   
             (ALG_LIST.cuda_naive_char, 'tab:blue', 'o', '-'),   
 
-            (ALG_LIST.cuda_an5d, 'tab:orange', 'd', '-.'), 
-            
             (ALG_LIST.eff_sota_packed_32, 'tab:red', '<', '-.'), 
             
             (ALG_LIST.cuda_naive_bitwise_tiles_64, 'tab:green', '^', '-'), 
@@ -625,8 +607,6 @@ for architecture in ARCHITECTURES:
             (ALG_LIST.cuda_naive_char, 'blue', 'o', '-'),
             (ALG_LIST.cuda_naive_int,  'red', 's', '-.'),
 
-            (ALG_LIST.cuda_an5d, 'green', 'v', '--'),
-            
             (ALG_LIST.cuda_naive_bitwise_cols_32, 'purple', 'x', '--'),
             (ALG_LIST.cuda_naive_bitwise_cols_64, 'orange', 'd', ':'),
             (ALG_LIST.cuda_naive_bitwise_tiles_32, 'black', 'p', '-'),

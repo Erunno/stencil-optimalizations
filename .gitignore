@@ -17,3 +17,6 @@ rel_work/
 out
 __tmp_working_line_graph*
 comparison.csv
+gol-experiments/cluster-experiments/final-measurements/
+gol-experiments/cluster-experiments/hyper-params-measurements/
+gol-experiments/cluster-experiments/generated-graphs/

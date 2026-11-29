@@ -1,7 +1,6 @@
 #ifndef INFRASTRUCTURE_EXPERIMENT_MANAGER_HPP
 #define INFRASTRUCTURE_EXPERIMENT_MANAGER_HPP
 
-#include "../algorithms/an5d/an5d-cpu-alg.hpp"
 #include "../algorithms/_shared/bitwise/bitwise-ops/cpu-ops-interface.hpp"
 #include "../algorithms/cpu-bitwise-general/gol_cpu_bitwise_general.hpp"
 #include "../algorithms/cpu-bitwise-general-naive/gol_cpu_bitwise_general_naive.hpp"
@@ -197,20 +196,6 @@ class ExperimentManager {
         
         // _2d_repo-> template register_algorithm<alg::GoLCudaTemporalRowed<grid_cell_t, 64, alg::BitTileMode>>("gol-temporal-fujita-64");
         _2d_repo-> template register_algorithm<alg::GoLCudaTemporalRowed<grid_cell_t, 64, alg::WarpExchangeFullAdderOnRowsMode>>("gol-temporal-rowed-warp-ex-full-adder-64");
-
-        // AN5D
-
-        _2d_repo-> template register_algorithm<alg::An5dAlg<grid_cell_t, 32, alg::ExecModel::CPU, alg::BitColumnsMode>>("an5d-cpu-32-cols");
-        _2d_repo-> template register_algorithm<alg::An5dAlg<grid_cell_t, 64, alg::ExecModel::CPU, alg::BitColumnsMode>>("an5d-cpu-64-cols");
-
-        _2d_repo-> template register_algorithm<alg::An5dAlg<grid_cell_t, 32, alg::ExecModel::CUDA, alg::BitColumnsMode>>("an5d-cuda-32-cols");
-        _2d_repo-> template register_algorithm<alg::An5dAlg<grid_cell_t, 64, alg::ExecModel::CUDA, alg::BitColumnsMode>>("an5d-cuda-64-cols");
-
-        _2d_repo-> template register_algorithm<alg::An5dAlg<grid_cell_t, 32, alg::ExecModel::CPU, alg::BitTileMode>>("an5d-cpu-32-tiles");
-        _2d_repo-> template register_algorithm<alg::An5dAlg<grid_cell_t, 64, alg::ExecModel::CPU, alg::BitTileMode>>("an5d-cpu-64-tiles");
-
-        _2d_repo-> template register_algorithm<alg::An5dAlg<grid_cell_t, 32, alg::ExecModel::CUDA, alg::BitTileMode>>("an5d-cuda-32-tiles");
-        _2d_repo-> template register_algorithm<alg::An5dAlg<grid_cell_t, 64, alg::ExecModel::CUDA, alg::BitTileMode>>("an5d-cuda-64-tiles");
 
         // other related work algorithms
 
