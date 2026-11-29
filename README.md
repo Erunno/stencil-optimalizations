@@ -4,6 +4,23 @@
 
 The repository started as a collection of Game of Life experiments (tiling, temporal blocking, warp exchange, AN5D, and related work) with their measurements. These are a separate project in [`gol-experiments/`](gol-experiments/README.md), and the rest of this document is about `stencil_bench`.
 
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `include/stencil/automata.hpp`, `src/automata.cpp` | The rules, one cell at a time, and the reference implementation that everything else is checked against. |
+| `include/stencil/packed.hpp` | Bit planes: the packed grid, what describes a kernel (a *variant*), and the kernel that computes one word in one step. |
+| `include/stencil/warp.hpp`, `temporal.hpp` | The two other layouts of the bit-plane kernels, as code for both the host and the GPU, so that the tests can follow them without a GPU. |
+| `include/stencil/variants.hpp` | The variants of a build: one per program of `programs/`, and the handwritten ones. |
+| `include/stencil/implementation.hpp` | What an implementation is, and the list of them that the benchmark and the tests work with. |
+| `src/cpu.cpp`, `src/cuda/` | The implementations. `src/cuda/` has a file per kind of kernel, named like its implementations (`cuda-warp...` is in `warp.cu`), and `device.cuh` with what they share. |
+| `src/benchmark.cpp` | `stencil_bench` itself: options, measurement, and reports. |
+| `programs/` | The boolean programs, a directory per group, see [Add Programs](#add-programs). |
+| `cmake/StencilPrograms.cmake` | Fetches the solver project and turns every program into a header. |
+| `tests/` | The rules against hand-checked cases, the layouts on the host and every GPU implementation against the rules, and small runs of `stencil_bench`. |
+| `scripts/compare.py` | The comparison of all GPU implementations on large grids, see [Comparison](#comparison). |
+| `gol-experiments/` | The original Game of Life experiment runner, `stencils`. |
+
 ## Build
 
 ```sh
@@ -65,7 +82,7 @@ The kernels with one step per launch load and store the whole grid for every ste
 - `handwritten/gol-fujita` is Algorithm SINGLE-WORD of Fujita, Nakano and Ito (*Fast Simulation of Conway's Game of Life Using Bitwise Parallel Bulk Computation on a GPU*), which adds the eight neighbors with a tree of adders. It takes the neighbors themselves, like the programs of the `life` group.
 - `handwritten/gol-lut3` takes the neighbor counts, like the programs of the `gol` group, and is written directly as six three-input lookup tables (`lop3` instructions). The compiler fuses the gates of the other programs into such instructions by itself.
 
-All bit-plane kernels but `cuda-fujita64` share one description of a kernel (a *variant*: the program, how its inputs are derived from the neighborhood, and the rule), see `include/stencil/packed.hpp`. The implementations register themselves in `src/cpu.cpp` and `src/cuda.cu`, and the benchmark and the tests take them from there.
+All bit-plane kernels but `cuda-fujita64` share one description of a kernel (a *variant*: the program, how its inputs are derived from the neighborhood, and the rule), see `include/stencil/packed.hpp`. The implementations are listed by `src/cpu.cpp` and `src/cuda/implementations.cu`, and the benchmark and the tests take them from there.
 
 ## Comparison
 

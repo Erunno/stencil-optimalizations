@@ -67,7 +67,7 @@ struct HandwrittenGolLut3 {
 // Algorithm SINGLE-WORD of "Fast Simulation of Conway's Game of Life Using Bitwise Parallel Bulk Computation on a
 // GPU" by Fujita, Nakano and Ito: the eight neighbors are added by a tree of adders into a 4-bit count, of which
 // the cells with two or three live neighbors are selected. It is the usual handwritten kernel to compare the
-// programs with. Their Algorithm DOUBLE-WORD computes two rows at once, see cuda-fujita64 in src/cuda.cu.
+// programs with. Their Algorithm DOUBLE-WORD computes two rows at once, see cuda-fujita64 in src/cuda/fujita.cu.
 struct GolFujita {
     static constexpr int input_count = 9;
     static constexpr int output_count = 1;
