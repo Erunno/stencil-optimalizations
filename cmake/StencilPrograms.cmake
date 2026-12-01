@@ -6,20 +6,20 @@
 #   stencil_generated      the target that generates the headers
 
 # The solver project provides sat_synth_codegen, the host generator that verifies the programs and emits the
-# kernels, and the specifications of the datasets. FETCHCONTENT_SOURCE_DIR_SAT_NETWORK selects a checkout of it in
+# kernels, and the specifications of the datasets. FETCHCONTENT_SOURCE_DIR_SAT_SYNTH selects a checkout of it in
 # place of the commit below. Three-input lookup tables (LUT3) need 7cdc40b or later, and their spelling as
 # expressions 7ff6d6a. The solver's own tests stay out of this build.
 include(FetchContent)
 FetchContent_Declare(
-  sat_network
-  GIT_REPOSITORY https://github.com/jiriklepl/SAT-network.git
+  sat_synth
+  GIT_REPOSITORY https://github.com/jiriklepl/SAT-synth.git
   GIT_TAG        7ff6d6a5cffa1d8d717fbe1ebe423975280e357e
   EXCLUDE_FROM_ALL
 )
 set(BUILD_TESTING OFF)
-FetchContent_MakeAvailable(sat_network)
+FetchContent_MakeAvailable(sat_synth)
 unset(BUILD_TESTING)
-set(STENCIL_DATASET_DIR "${sat_network_SOURCE_DIR}/cpp/datasets")
+set(STENCIL_DATASET_DIR "${sat_synth_SOURCE_DIR}/cpp/datasets")
 set(STENCIL_PROGRAM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/programs"
     CACHE PATH "Directory containing automaton program groups")
 

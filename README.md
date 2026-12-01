@@ -1,6 +1,6 @@
 # Cellular Automaton Benchmarks
 
-`stencil_bench` compares scalar, bit-packed CPU, and bit-packed CUDA implementations of the Life/GoL, Maze, Brian, Fire, Wire, Excitable, and Cyclic cellular automata. Its bit-packed kernels are generated from boolean programs found by the [`sat_synth_cpp`](https://github.com/jiriklepl/SAT-network) solver.
+`stencil_bench` compares scalar, bit-packed CPU, and bit-packed CUDA implementations of the Life/GoL, Maze, Brian, Fire, Wire, Excitable, and Cyclic cellular automata. Its bit-packed kernels are generated from boolean programs found by the [`sat_synth_cpp`](https://github.com/jiriklepl/SAT-synth) solver.
 
 The repository started as a collection of Game of Life experiments (tiling, temporal blocking, warp exchange, and kernels of related work). These are a separate project in [`gol-experiments/`](gol-experiments/README.md), and the rest of this document is about `stencil_bench`.
 
@@ -29,7 +29,7 @@ cmake --build build -j2
 ctest --test-dir build --output-on-failure
 ```
 
-`stencil_bench` needs the solver project for its host generator, `sat_synth_codegen`, which verifies every program against the specification of its automaton and emits the kernel body, and for these specifications. The configuration fetches the solver at the commit that `cmake/StencilPrograms.cmake` names and the build compiles the generator, which takes what the solver takes: a compiler for C++26, Z3, and the libraries that the solver fetches in turn. The solver itself is neither built nor run. To build against a checkout of the solver instead, set `-DFETCHCONTENT_SOURCE_DIR_SAT_NETWORK=<path>`. `STENCIL_PROGRAM_DIR` selects another set of programs.
+`stencil_bench` needs the solver project for its host generator, `sat_synth_codegen`, which verifies every program against the specification of its automaton and emits the kernel body, and for these specifications. The configuration fetches the solver at the commit that `cmake/StencilPrograms.cmake` names and the build compiles the generator, which takes what the solver takes: a compiler for C++26, Z3, and the libraries that the solver fetches in turn. The solver itself is neither built nor run. To build against a checkout of the solver instead, set `-DFETCHCONTENT_SOURCE_DIR_SAT_SYNTH=<path>`. `STENCIL_PROGRAM_DIR` selects another set of programs.
 
 CUDA is enabled automatically when a CUDA compiler is found. Set `-DSTENCIL_ENABLE_CUDA=OFF` for a host-only build or `-DSTENCIL_ENABLE_CUDA=ON` to require CUDA. CUDA builds need a toolkit supporting C++20 and a compatible host compiler; set `CMAKE_CUDA_ARCHITECTURES` for the target GPU when necessary. GPU tests are skipped when there is no device. The CPU implementations are compiled with `-march=native`, which `-DSTENCIL_NATIVE=OFF` turns off.
 
