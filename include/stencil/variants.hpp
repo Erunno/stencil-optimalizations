@@ -30,7 +30,8 @@ STENCIL_HOST_DEVICE inline std::uint32_t lut3(std::uint32_t first, std::uint32_t
 }
 
 // Life as six three-input lookup tables, the instruction that GPUs execute. The compiler fuses the two-input
-// gates of the generated programs into such tables on its own; this one is fused by hand, as a reference.
+// gates of the generated programs into such tables on its own; this one is fused by hand, as a reference. The
+// programs that the solver makes of lookup tables (gol/solver-lut3) bring their own lut3 in the generated header.
 struct GolLut3 {
     static constexpr int input_count = 7;
     static constexpr int output_count = 1;

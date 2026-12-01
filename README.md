@@ -29,7 +29,7 @@ cmake --build build -j2
 ctest --test-dir build --output-on-failure
 ```
 
-`stencil_bench` needs the solver project for its host generator, `sat_synth_codegen`, which verifies every program against the specification of its automaton and emits the kernel body, and for these specifications. The configuration fetches the solver at the commit that `CMakeLists.txt` names and the build compiles the generator, which takes what the solver takes: a compiler for C++26, Z3, and the libraries that the solver fetches in turn. The solver itself is neither built nor run. To build against a checkout of the solver instead, set `-DFETCHCONTENT_SOURCE_DIR_SAT_NETWORK=<path>`. `STENCIL_PROGRAM_DIR` selects another set of programs.
+`stencil_bench` needs the solver project for its host generator, `sat_synth_codegen`, which verifies every program against the specification of its automaton and emits the kernel body, and for these specifications. The configuration fetches the solver at the commit that `cmake/StencilPrograms.cmake` names and the build compiles the generator, which takes what the solver takes: a compiler for C++26, Z3, and the libraries that the solver fetches in turn. The solver itself is neither built nor run. To build against a checkout of the solver instead, set `-DFETCHCONTENT_SOURCE_DIR_SAT_NETWORK=<path>`. `STENCIL_PROGRAM_DIR` selects another set of programs.
 
 CUDA is enabled automatically when a CUDA compiler is found. Set `-DSTENCIL_ENABLE_CUDA=OFF` for a host-only build or `-DSTENCIL_ENABLE_CUDA=ON` to require CUDA. CUDA builds need a toolkit supporting C++20 and a compatible host compiler; set `CMAKE_CUDA_ARCHITECTURES` for the target GPU when necessary. GPU tests are skipped when there is no device. The CPU implementations are compiled with `-march=native`, which `-DSTENCIL_NATIVE=OFF` turns off.
 
@@ -80,7 +80,7 @@ The kernels with one step per launch load and store the whole grid for every ste
 `<program>` is `<group>/<file>` for a program of the program directory, or one of two handwritten Life programs that serve as references:
 
 - `handwritten/gol-fujita` is Algorithm SINGLE-WORD of Fujita, Nakano and Ito (*Fast Simulation of Conway's Game of Life Using Bitwise Parallel Bulk Computation on a GPU*), which adds the eight neighbors with a tree of adders. It takes the neighbors themselves, like the programs of the `life` group.
-- `handwritten/gol-lut3` takes the neighbor counts, like the programs of the `gol` group, and is written directly as six three-input lookup tables (`lop3` instructions). The compiler fuses the gates of the other programs into such instructions by itself.
+- `handwritten/gol-lut3` takes the neighbor counts, like the programs of the `gol` group, and is written directly as six three-input lookup tables (`lop3` instructions). The compiler fuses the gates of a program of gates into such instructions by itself; `gol/solver-lut3` is the solver's own program of six lookup tables.
 
 All bit-plane kernels but `cuda-fujita64` share one description of a kernel (a *variant*: the program, how its inputs are derived from the neighborhood, and the rule), see `include/stencil/packed.hpp`. The implementations are listed by `src/cpu.cpp` and `src/cuda/implementations.cu`, and the benchmark and the tests take them from there.
 
@@ -118,8 +118,23 @@ build/release/sat_synth_cpp --dataset excitable-compressed --instructions 44 \
   --assume programs/excitable-compressed/circuit.txt --post-process > programs/excitable-compressed/shorter.txt
 ```
 
+With the solver's `--lut3` option, an instruction can also be a three-input lookup table:
+
+```text
+T0: LUT3(0x15, I0, I2, I3)
+```
+
+For the bits `a`, `b`, `c` of the three sources, in the order in which they are written, the result is bit `a << 2 | b << 1 | c` of the table. The table can also be written as the expression that it computes of `a`, `b` and `c`, which is what the solver prints with `--lut3-expressions`: `LUT3(~((a & b) | c), I0, I2, I3)` is the instruction above. A source can be the constant `1`, and a program can mix lookup tables with gates. In a CUDA kernel, every lookup table is one `lop3` instruction (two with 64-bit words); on a CPU it is an expression of the three words that is left to the compiler. Life as lookup tables is the output of
+
+```sh
+build/release/sat_synth_cpp --dataset gol --instructions 28 --assume programs/gol/circuit.txt \
+  --post-process --lut3 > programs/gol/solver-lut3.txt
+```
+
+and has six of them, like `handwritten/gol-lut3`. The temporal kernels of the two execute the same number of `lop3` instructions.
+
 The generator rejects malformed programs, incorrect dataset matches, invalid state counts, and programs that do not compute the dataset. It checks small datasets exhaustively and larger quantified ones with the solver's symbolic verifier.
 
 The datasets come in two kinds. The plain ones (`life`, `maze`, `brian`, `wire`, `excitable`, `cyclic`, and `fire` with its four-cell neighborhood) take the bit planes of the neighboring cells as inputs. The compressed ones (`gol` and `*-compressed`) take, for each of the three columns of the neighborhood, the number of neighbors in the state that the rule looks for, and the kernel counts these before it runs the program. For Excitable and Cyclic, the state count of the group must be the one that the program was synthesized for. Custom dataset mappings, the partial `gol1`/`gol2` subcircuits, Fluid, Traffic, and Critters are not supported.
 
-The bundled programs named `circuit` are gate networks constructed by the solver project without a search, and the ones named `solver-<instructions>` (and `gol/solver`) are results of the solver and its post-processor. `gol/human` is the solver project's `gol-human.txt`.
+The bundled programs named `circuit` are gate networks constructed by the solver project without a search, and the ones named `solver-<instructions>` (and `gol/solver`) are results of the solver and its post-processor. `gol/human` is the solver project's `gol-human.txt`, and `gol/solver-lut3` is the result of the post-processor with `--lut3`.

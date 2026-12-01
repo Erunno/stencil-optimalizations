@@ -7,14 +7,13 @@
 
 # The solver project provides sat_synth_codegen, the host generator that verifies the programs and emits the
 # kernels, and the specifications of the datasets. FETCHCONTENT_SOURCE_DIR_SAT_NETWORK selects a checkout of it in
-# place of the commit below. The solver has this repository as its submodule, which is not fetched, and its own
-# tests stay out of this build.
+# place of the commit below. Three-input lookup tables (LUT3) need 7cdc40b or later, and their spelling as
+# expressions 7ff6d6a. The solver's own tests stay out of this build.
 include(FetchContent)
 FetchContent_Declare(
   sat_network
   GIT_REPOSITORY https://github.com/jiriklepl/SAT-network.git
-  GIT_TAG        ab4b89e644f05ba519e912515b577bc3a3bfbe20
-  GIT_SUBMODULES ""
+  GIT_TAG        7ff6d6a5cffa1d8d717fbe1ebe423975280e357e
   EXCLUDE_FROM_ALL
 )
 set(BUILD_TESTING OFF)

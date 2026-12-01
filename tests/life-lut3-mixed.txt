@@ -1,0 +1,12 @@
+# gol/solver-lut3 with some of its tables taken apart or spelled differently: gates, a complement, a table that is
+# written as an expression, and a table with a constant slot.
+T0: AND(I0, I2)
+T1: OR(T0, I3)
+T2: XOR(1, T1)
+T3: LUT3(((a & b) | c) & (a | b), I1, I3, I5)
+T4: LUT3(0x29, I1, I5, T2)
+T5: XOR(I0, I2)
+T6: LUT3(0x44, 1, T5, T3)
+T7: LUT3(0x6d, I4, I6, T6)
+T8: LUT3(0x94, I6, T4, T7)
+OUT0: T8

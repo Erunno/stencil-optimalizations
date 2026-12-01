@@ -32,6 +32,14 @@ if("gol_solver" IN_LIST STENCIL_PROGRAM_IDS AND "gol_circuit" IN_LIST STENCIL_PR
   set_tests_properties(stencil_codegen_rejects_wrong_rule PROPERTIES WILL_FAIL TRUE)
 endif()
 
+# The generator reads every spelling of a program with lookup tables: gates next to tables, a complement, a table
+# written as an expression, and a table with a constant in one of its slots.
+add_test(NAME stencil_codegen_reads_lut3
+         COMMAND "${CMAKE_COMMAND}" -E env "SAT_SYNTH_DATASETS_DIR=${STENCIL_DATASET_DIR}"
+                 $<TARGET_FILE:sat_synth_codegen> --dataset gol --states 2
+                 --program "${CMAKE_CURRENT_SOURCE_DIR}/life-lut3-mixed.txt" --name life_lut3_mixed
+                 --output "${CMAKE_CURRENT_BINARY_DIR}/life-lut3-mixed.hpp")
+
 if("fire_circuit" IN_LIST STENCIL_PROGRAM_IDS AND "fire_compressed_circuit" IN_LIST STENCIL_PROGRAM_IDS)
   add_test(NAME stencil_benchmark_fire COMMAND stencil_bench --rule fire --width 33 --height 4 --iterations 3
            --warmup 0 --runs 2 --impl cpu --impl cpu-packed64:fire/circuit
