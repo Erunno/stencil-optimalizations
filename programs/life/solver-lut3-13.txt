@@ -1,0 +1,17 @@
+# dataset: life
+# required-instructions: 13
+# check with: --dataset life --instructions 13 --lut3 --assume <this-file>
+T0: XOR(I3, I4)
+T1: XOR(I7, I8)
+T2: LUT3(0x17, I1, I2, T0)
+T3: LUT3(0x96, I1, I2, T0)
+T4: LUT3(0x17, I5, I6, T1)
+T5: LUT3(0x96, I5, I6, T1)
+T6: LUT3(0x95, I3, I4, T2)
+T7: LUT3(0x95, I7, I8, T4)
+T8: AND(T3, T5)
+T9: LUT3(0xf6, I0, T3, T5)
+T10: LUT3(0x27, T2, T4, T6)
+T11: LUT3(0x16, T6, T7, T8)
+T12: LUT3(0x20, T9, T10, T11)
+OUT0: T12

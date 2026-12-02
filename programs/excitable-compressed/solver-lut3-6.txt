@@ -1,0 +1,12 @@
+# dataset: excitable-compressed
+# required-instructions: 6
+# check with: --dataset excitable-compressed --instructions 6 --lut3 --assume <this-file>
+T0: LUT3(0x3e, I2, I3, I4)
+T1: LUT3(0x01, I0, I1, I8)
+T2: LUT3(0xfd, I5, I7, T1)
+T3: LUT3(0x0e, I6, T0, T2)
+T4: LUT3(0x38, I6, I7, T3)
+T5: LUT3(0x9c, I6, I8, T4)
+OUT0: T3
+OUT1: T4
+OUT2: T5

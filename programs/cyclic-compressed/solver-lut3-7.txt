@@ -1,0 +1,16 @@
+# dataset: cyclic-compressed
+# required-instructions: 7
+# check with: --dataset cyclic-compressed --instructions 7 --lut3 --assume <this-file>
+# minimal: the solver refutes 6 lookup tables
+T0: LUT3(0x01, I0, I1, I3)
+T1: LUT3(0xfd, I2, I4, T0)
+T2: LUT3(0x36, I5, I6, T1)
+T3: LUT3(0x9c, I6, I7, T2)
+T4: LUT3(0x9c, I7, I8, T3)
+T5: LUT3(0x9c, I8, I9, T4)
+T6: LUT3(0x9c, I9, I10, T5)
+OUT0: T2
+OUT1: T3
+OUT2: T4
+OUT3: T5
+OUT4: T6

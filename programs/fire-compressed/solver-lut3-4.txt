@@ -1,0 +1,9 @@
+# dataset: fire-compressed
+# required-instructions: 4
+# check with: --dataset fire-compressed --instructions 4 --lut3 --assume <this-file>
+T0: LUT3(0x32, I0, I1, I2)
+T1: LUT3(0x5e, I1, I3, T0)
+T2: LUT3(0x9c, I4, I5, T1)
+T3: LUT3(0xac, I4, I5, T1)
+OUT0: T2
+OUT1: T3

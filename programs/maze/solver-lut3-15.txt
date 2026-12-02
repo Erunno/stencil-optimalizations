@@ -1,0 +1,19 @@
+# dataset: maze
+# required-instructions: 15
+# check with: --dataset maze --instructions 15 --lut3 --assume <this-file>
+T0: XOR(I1, I2)
+T1: XOR(I5, I6)
+T2: LUT3(0x7e, I5, I7, I8)
+T3: LUT3(0x96, I3, I4, T0)
+T4: LUT3(0x96, I7, I8, T1)
+T5: LUT3(0x8b, I1, T0, T3)
+T6: LUT3(0x90, I4, T0, T3)
+T7: LUT3(0xc6, I6, T2, T4)
+T8: LUT3(0x10, I8, T2, T4)
+T9: LUT3(0x69, T5, T6, T7)
+T10: LUT3(0x28, T3, T4, T9)
+T11: LUT3(0x6a, T3, T4, T9)
+T12: LUT3(0xd4, T6, T7, T9)
+T13: LUT3(0x17, T8, T11, T12)
+T14: LUT3(0xa8, I0, T10, T13)
+OUT0: T14

@@ -1,0 +1,24 @@
+# dataset: wire
+# required-instructions: 19
+# check with: --dataset wire --instructions 19 --lut3 --assume <this-file>
+T0: LUT3(0x22, 1, I2, I3)
+T1: LUT3(0x22, 1, I6, I7)
+T2: LUT3(0x22, 1, I10, I11)
+T3: LUT3(0x22, 1, I12, I13)
+T4: LUT3(0x22, 1, I16, I17)
+T5: LUT3(0xa6, I4, I5, T0)
+T6: LUT3(0xa6, I8, I9, T1)
+T7: AND(T2, T3)
+T8: LUT3(0xa6, I14, I15, T4)
+T9: LUT3(0x47, T0, T5, T6)
+T10: LUT3(0x16, T2, T3, T8)
+T11: LUT3(0xbe, T5, T6, T10)
+T12: LUT3(0x74, T4, T8, T10)
+T13: LUT3(0xfe, T2, T11, T12)
+T14: LUT3(0x17, T7, T11, T12)
+T15: LUT3(0x8a, T1, T6, T14)
+T16: LUT3(0x92, T9, T13, T15)
+T17: LUT3(0xdc, I0, I1, T16)
+T18: XOR(I0, T17)
+OUT0: T17
+OUT1: T18

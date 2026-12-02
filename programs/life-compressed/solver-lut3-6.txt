@@ -1,0 +1,10 @@
+# dataset: life-compressed
+# required-instructions: 6
+# check with: --dataset life-compressed --instructions 6 --lut3 --assume <this-file>
+T0: XOR(I1, I3)
+T1: LUT3(0x69, I0, I2, I4)
+T2: LUT3(0x17, I0, I2, T1)
+T3: LUT3(0x29, I5, T0, T2)
+T4: LUT3(0x8a, I3, T0, T3)
+T5: LUT3(0xa2, I6, T1, T4)
+OUT0: T5
