@@ -41,14 +41,14 @@ inline constexpr std::uint32_t temporal_stages = [] {
     return static_cast<std::uint32_t>(stages < 1 ? 1 : stages > 8 ? 8 : stages);
 }();
 
-// The rows of a tile. A tile loads two more per step, so taller tiles waste less, as long as there are enough
-// tiles for all the multiprocessors.
+// The rows of a tile, unless there are too few tiles of that height for a device, see fitted_tile_rows().
 inline constexpr std::uint32_t temporal_tile_rows = 128;
 
 template <typename Word>
 struct TemporalView {
     PackedView<Word> grid;
     std::uint32_t steps;       // the steps that the launch advances the grid by
+    std::uint32_t tile_rows;   // the rows of a tile
     std::uint32_t halo_words;  // the words that a tile shares with the next one on either side
     std::uint32_t first_row;   // the row that the first tile of a wrapped grid starts at
 };
@@ -56,7 +56,7 @@ struct TemporalView {
 // A view for a launch of at most `steps` steps.
 template <typename Variant, typename Word>
 TemporalView<Word> temporal_view(const PackedGrid<Word> &grid, const Word *input, Word *output, Border border,
-                                 std::size_t steps) {
+                                 std::size_t steps, std::uint32_t tile_rows = temporal_tile_rows) {
     if (grid.height > (std::uint32_t{1} << 31) || grid.words_per_row() > (std::uint32_t{1} << 30)) {
         throw std::overflow_error("The grid is too large for the temporal layout");
     }
@@ -65,13 +65,21 @@ TemporalView<Word> temporal_view(const PackedGrid<Word> &grid, const Word *input
     steps = std::min<std::size_t>(steps, temporal_stages<Variant, Word>);
     // The shared words must hold as many cells as there are steps. The last word of a row may hold fewer, so that
     // a tile takes the word next to it as well.
-    return {view, static_cast<std::uint32_t>(steps), view.last_bit + 1 == word_bits<Word> ? 1U : 2U,
+    return {view, static_cast<std::uint32_t>(steps), tile_rows, view.last_bit + 1 == word_bits<Word> ? 1U : 2U,
             static_cast<std::uint32_t>((grid.height - steps % grid.height) % grid.height)};
 }
 
 template <typename Word>
 STENCIL_HOST_DEVICE std::uint32_t tile_words(const TemporalView<Word> &view) {
     return tile_threads - 2 * view.halo_words;
+}
+
+template <typename Word>
+std::uint32_t fitted_tile_rows(const TemporalView<Word> &view, std::uint32_t multiprocessors) {
+    const std::size_t columns = (view.grid.words_per_row - 1) / tile_words(view) + 1;
+    std::uint32_t rows = temporal_tile_rows;
+    while (rows > 16 && columns * ((view.grid.height - 1) / rows + 1) < std::size_t{8} * multiprocessors) rows /= 2;
+    return rows;
 }
 
 // The word of every row that thread `thread` of the tiles of column `column` holds.

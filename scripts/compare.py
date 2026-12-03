@@ -9,7 +9,7 @@ configurations to choose from, here the program, the layout and the word size, a
 method:
 
   bit planes   one step per launch: cuda-packed{32,64} and cuda-warp{32,64}
-  temporal     several steps per launch: cuda-temporal32
+  temporal     several steps per launch: cuda-temporal{32,64}
 
 Each is reported for the programs that the solver project constructs without a search (circuit) and for those that
 its solver finds (solver). The tables of the rules list all the configurations, with the handwritten programs and

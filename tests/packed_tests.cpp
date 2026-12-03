@@ -221,37 +221,56 @@ void advance_tile(const TemporalView<Word> &view, std::uint32_t column, std::uin
 
 template <typename Variant, typename Word>
 void check_temporal() {
-    const auto check = [](const Grid &grid, Border border, std::size_t iterations, const Grid &expected) {
-        PackedGrid<Word> packed = pack_grid<Word>(grid, Variant::rule);
-        std::vector<Word> next(packed.words.size());
-        for (std::size_t remaining = iterations; remaining > 0;) {
-            const TemporalView<Word> view =
-                temporal_view<Variant>(packed, packed.words.data(), next.data(), border, remaining);
-            // The tiles run at once on a GPU, so each word must be stored by one of them.
-            std::vector<int> stored(view.grid.plane_words);
-            for (std::uint32_t top = 0; top < view.grid.height; top += temporal_tile_rows) {
-                const std::uint32_t rows = std::min(temporal_tile_rows, view.grid.height - top);
-                for (std::uint32_t column = 0; column * tile_words(view) < view.grid.words_per_row; ++column) {
-                    advance_tile<Variant>(view, column, top, rows, stored);
+    // Tiles of the usual height, and short ones that do not divide the grids.
+    for (const std::uint32_t tile_rows : {temporal_tile_rows, std::uint32_t{5}}) {
+        const auto check = [tile_rows](const Grid &grid, Border border, std::size_t iterations,
+                                       const Grid &expected) {
+            PackedGrid<Word> packed = pack_grid<Word>(grid, Variant::rule);
+            std::vector<Word> next(packed.words.size());
+            for (std::size_t remaining = iterations; remaining > 0;) {
+                const TemporalView<Word> view =
+                    temporal_view<Variant>(packed, packed.words.data(), next.data(), border, remaining, tile_rows);
+                // The tiles run at once on a GPU, so each word must be stored by one of them.
+                std::vector<int> stored(view.grid.plane_words);
+                for (std::uint32_t top = 0; top < view.grid.height; top += view.tile_rows) {
+                    const std::uint32_t rows = std::min(view.tile_rows, view.grid.height - top);
+                    for (std::uint32_t column = 0; column * tile_words(view) < view.grid.words_per_row; ++column) {
+                        advance_tile<Variant>(view, column, top, rows, stored);
+                    }
                 }
+                if (std::count(stored.begin(), stored.end(), 1) != static_cast<std::ptrdiff_t>(stored.size())) {
+                    throw std::runtime_error("The tiles do not store every word once");
+                }
+                packed.words.swap(next);
+                remaining -= view.steps;
             }
-            if (std::count(stored.begin(), stored.end(), 1) != static_cast<std::ptrdiff_t>(stored.size())) {
-                throw std::runtime_error("The tiles do not store every word once");
+            if (packed.words != pack_grid<Word>(expected, Variant::rule).words) {
+                throw std::runtime_error("Temporal layout mismatch");
             }
-            packed.words.swap(next);
-            remaining -= view.steps;
+        };
+        for_each_case(Variant::rule, check);
+        // Several tiles next to and below each other, and launches of all the steps and of some.
+        std::mt19937 random(31);
+        const std::size_t steps = temporal_stages<Variant, Word>;
+        for (const auto border : {Border::zero, Border::wrap}) {
+            check_case(Variant::rule, random, border, 30 * word_bits<Word> + 70, 3, {steps, steps + 1}, check);
+            check_case(Variant::rule, random, border, 70, temporal_tile_rows + 3, {steps, 2 * steps + 1}, check);
         }
-        if (packed.words != pack_grid<Word>(expected, Variant::rule).words) {
-            throw std::runtime_error("Temporal layout mismatch");
-        }
+    }
+}
+
+// The heights of the tiles that the implementations of the GPU choose.
+void check_fitted_tile_rows() {
+    using Variant = OracleVariant<InputEncoding::compressed_moore, Automaton::life, 2>;
+    const auto fitted = [](std::size_t side, std::uint32_t multiprocessors) {
+        const PackedGrid<std::uint32_t> grid{side, side, Variant::rule, {}};  // only its size matters
+        return fitted_tile_rows(temporal_view<Variant, std::uint32_t>(grid, nullptr, nullptr, Border::wrap, 8),
+                                multiprocessors);
     };
-    for_each_case(Variant::rule, check);
-    // Several tiles next to and below each other, and launches of all the steps and of some.
-    std::mt19937 random(31);
-    const std::size_t steps = temporal_stages<Variant, Word>;
-    for (const auto border : {Border::zero, Border::wrap}) {
-        check_case(Variant::rule, random, border, 30 * word_bits<Word> + 70, 3, {steps, steps + 1}, check);
-        check_case(Variant::rule, random, border, 70, temporal_tile_rows + 3, {steps, 2 * steps + 1}, check);
+    // The usual rows where a device has enough tiles of them, and half of them, and so on, where it has not.
+    if (fitted(16384, 38) != 128 || fitted(8192, 38) != 128 || fitted(4096, 38) != 64 || fitted(8192, 188) != 32 ||
+        fitted(64, 38) != 16) {
+        throw std::runtime_error("Unexpected fitted tile rows");
     }
 }
 
@@ -312,6 +331,7 @@ int main() {
             }
         }
         check_layouts(AllVariants{});
+        check_fitted_tile_rows();
         std::cout << "Packed automata tests passed\n";
         return 0;
     } catch (const std::exception &error) {

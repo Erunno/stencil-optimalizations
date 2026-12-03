@@ -5,10 +5,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <stdexcept>
 #include <vector>
 
 // The temporal layout of the bit-plane kernels, see temporal.hpp: several steps per launch. A row of a block is one
-// warp and computes one tile.
+// warp and computes one tile, of as many rows as fit the device.
 
 namespace stencil {
 namespace {
@@ -70,9 +72,9 @@ __device__ __forceinline__ void temporal_tile(const TemporalView<Word> &view, Ti
 template <typename Variant, typename Word>
 __global__ void temporal_kernel(TemporalView<Word> view) {
     const std::uint32_t height = view.grid.height;
-    const std::uint32_t top = launch_row() * temporal_tile_rows;
+    const std::uint32_t top = launch_row() * view.tile_rows;
     if (top >= height) return;
-    const std::uint32_t rows = min(temporal_tile_rows, height - top);
+    const std::uint32_t rows = min(view.tile_rows, height - top);
     const TileThread<Word> thread = tile_thread(view, blockIdx.x, threadIdx.x);
     const bool plain = !__any_sync(0xffffffffU, thread.mask != static_cast<Word>(~Word{0})) &&
                        (view.grid.wrap || (top >= view.steps && height - top - rows >= view.steps));
@@ -87,26 +89,51 @@ __global__ void temporal_kernel(TemporalView<Word> view) {
     }
 }
 
+// The rows of the tiles of a run: the ones that fit the device, or those of STENCIL_TEMPORAL_TILE_ROWS, with which
+// a device can be measured for whether the fitted ones suit it.
+template <typename Word>
+std::uint32_t device_tile_rows(const TemporalView<Word> &view) {
+    if (const char *text = std::getenv("STENCIL_TEMPORAL_TILE_ROWS")) {
+        char *end = nullptr;
+        const unsigned long rows = std::strtoul(text, &end, 10);
+        if (end == text || *end != '\0' || rows < 1 || rows > (1UL << 30)) {
+            throw std::invalid_argument("STENCIL_TEMPORAL_TILE_ROWS must be a number of rows");
+        }
+        return static_cast<std::uint32_t>(rows);
+    }
+    int device = 0;
+    int multiprocessors = 0;
+    check_cuda(cudaGetDevice(&device), "cudaGetDevice");
+    check_cuda(cudaDeviceGetAttribute(&multiprocessors, cudaDevAttrMultiProcessorCount, device),
+               "cudaDeviceGetAttribute(multiprocessors)");
+    return fitted_tile_rows(view, static_cast<std::uint32_t>(multiprocessors));
+}
+
 template <typename Variant, typename Word>
 RunResult run_temporal(const Grid &input, Rule, Border border, std::size_t iterations) {
     static_assert(tile_threads == warp_size);
     PackedGrid<Word> grid = pack_grid<Word>(input, Variant::rule);
+    const std::uint32_t tile_rows =
+        device_tile_rows(temporal_view<Variant, Word>(grid, nullptr, nullptr, border, iterations));
     const double milliseconds =
         iterate_on_device(grid.words, iterations, [&](const Word *from, Word *to, std::size_t remaining) {
-            const TemporalView<Word> view = temporal_view<Variant>(grid, from, to, border, remaining);
-            const Launch launch(grid.words_per_row(), (grid.height - 1) / temporal_tile_rows + 1,
-                                dim3(warp_size, 4), tile_words(view));
+            const TemporalView<Word> view = temporal_view<Variant>(grid, from, to, border, remaining, tile_rows);
+            const Launch launch(grid.words_per_row(), (grid.height - 1) / view.tile_rows + 1, dim3(warp_size, 4),
+                                tile_words(view));
             temporal_kernel<Variant, Word><<<launch.grid, launch.block>>>(view);
             return view.steps;
         });
     return {unpack_grid(grid), milliseconds};
 }
 
-// 64-bit words measured slower: the stages of their pipeline take twice the registers.
+// A stage of 64-bit words takes twice the registers, and a tile of them is twice as wide, so that a grid has half
+// the tiles. They measured slower than 32-bit words on an RTX 3060 Ti, for every rule.
 template <typename... Variants>
 void add_variants(VariantList<Variants...>, std::vector<Implementation> &implementations) {
     (..., implementations.push_back(
               variant_implementation<Variants>("cuda-temporal32:", run_temporal<Variants, std::uint32_t>)));
+    (..., implementations.push_back(
+              variant_implementation<Variants>("cuda-temporal64:", run_temporal<Variants, std::uint64_t>)));
 }
 
 }  // namespace

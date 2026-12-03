@@ -72,10 +72,12 @@ Each warmup and measurement run starts from the same grid. CPU times are taken w
 | `cpu-packed{32,64}:<program>` | Bit planes in 32-bit or 64-bit words on one core. The loop over the words of a row is vectorized by the compiler. |
 | `cuda-packed{32,64}:<program>` | Bit planes with one thread per word. A thread loads the words around its own. |
 | `cuda-warp{32,64}:<program>` | Bit planes with one thread per word, in which a thread loads only its own column of words and receives the neighbor counts of the adjacent columns from the adjacent threads of its warp. Offered for the programs that take neighbor counts, except Cyclic. |
-| `cuda-temporal32:<program>` | Bit planes with up to 8 steps per launch. A thread goes down the rows of its word and passes them through a pipeline with a stage per step, which it holds in registers, and gets the cells next to its word from the adjacent threads of its warp. |
+| `cuda-temporal{32,64}:<program>` | Bit planes with up to 8 steps per launch. A thread goes down the rows of its word and passes them through a pipeline with a stage per step, which it holds in registers, and gets the cells next to its word from the adjacent threads of its warp. |
 | `cuda-fujita64` | The multi-step Life kernel of Fujita, Nakano and Ito, as a reference: tiles of 64 x 64 cells with two rows per thread in registers, 8 steps per launch, and their Algorithm DOUBLE-WORD, which computes both rows at once. |
 
-The kernels with one step per launch load and store the whole grid for every step, and on a GPU that is what their time goes into, whatever the program is. The temporal layout takes that away, so that it is the layout in which the length of a program shows. It uses 32-bit words, with which the stages of its pipeline fit the registers of a thread; 64-bit words measured slower. `include/stencil/temporal.hpp` describes it.
+The kernels with one step per launch load and store the whole grid for every step, and on a GPU that is what their time goes into, whatever the program is. The temporal layout takes that away, so that it is the layout in which the length of a program shows.
+
+A warp of the temporal layout computes a tile of 30 words by 128 rows, so a grid is few tiles: 576 for 8192 x 8192 cells and 32-bit words, where `cuda-fujita64` has about 29,000. A GPU needs several tiles for each of its multiprocessors to be busy, so the tiles get half the rows, and half again, down to 16, until there are 8 of them for every multiprocessor. Shorter tiles cost more, because a tile loads two rows per step more than it stores. That is why the temporal layout does worse on small grids, and on a GPU with many multiprocessors a grid is small sooner. The environment variable `STENCIL_TEMPORAL_TILE_ROWS` sets the rows of the tiles instead, to see what suits a GPU.
 
 `<program>` is `<group>/<file>` for a program of the program directory, or one of two handwritten Life programs that serve as references:
 
