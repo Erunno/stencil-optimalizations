@@ -1,0 +1,25 @@
+# dataset: fluid
+# handwritten circuit: u = I4, d = I1, l = I14, r = I11
+# required-instructions: 18
+T0: AND(I1, I4)
+T1: OR(I11, I14)
+T2: XOR(1, T1)
+T3: AND(T0, T2)
+T4: AND(I11, I14)
+T5: OR(I1, I4)
+T6: XOR(1, T5)
+T7: AND(T4, T6)
+T8: XOR(1, T3)
+T9: AND(I4, T8)
+T10: OR(T7, T9)
+T11: AND(I1, T8)
+T12: OR(T7, T11)
+T13: XOR(1, T7)
+T14: AND(I14, T13)
+T15: OR(T3, T14)
+T16: AND(I11, T13)
+T17: OR(T3, T16)
+OUT0: T10
+OUT1: T12
+OUT2: T15
+OUT3: T17

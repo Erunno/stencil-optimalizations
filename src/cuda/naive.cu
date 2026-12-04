@@ -14,7 +14,7 @@ namespace stencil {
 namespace {
 
 __global__ void naive_kernel(const std::uint32_t *input, std::uint32_t *output, std::uint32_t width,
-                             std::uint32_t height, Rule rule, bool wrap) {
+                             std::uint32_t height, Rule rule, bool wrap, bool odd_step) {
     const std::uint32_t column = blockIdx.x * blockDim.x + threadIdx.x;
     const std::uint32_t row = launch_row();
     if (column >= width || row >= height) return;
@@ -33,7 +33,8 @@ __global__ void naive_kernel(const std::uint32_t *input, std::uint32_t *output, 
             neighbors[position] = input[static_cast<std::size_t>(neighbor_y) * width + neighbor_x];
         }
     }
-    output[static_cast<std::size_t>(row) * width + column] = next_cell(rule, neighbors);
+    output[static_cast<std::size_t>(row) * width + column] =
+        next_cell(rule, neighbors, {odd_step, column % 2 != 0, row % 2 != 0});
 }
 
 RunResult run_naive(const Grid &input, Rule rule, Border border, std::size_t iterations) {
@@ -41,10 +42,10 @@ RunResult run_naive(const Grid &input, Rule rule, Border border, std::size_t ite
     Grid grid = input;
     const Launch launch(grid.width, grid.height, dim3(32, 8), 32);
     const double milliseconds =
-        iterate_on_device(grid.cells, iterations, [&](const auto *from, auto *to, std::size_t) {
+        iterate_on_device(grid.cells, iterations, [&](const auto *from, auto *to, std::size_t remaining) {
             naive_kernel<<<launch.grid, launch.block>>>(from, to, static_cast<std::uint32_t>(grid.width),
                                                         static_cast<std::uint32_t>(grid.height), rule,
-                                                        border == Border::wrap);
+                                                        border == Border::wrap, (iterations - remaining) % 2 != 0);
             return 1;
         });
     return {std::move(grid), milliseconds};

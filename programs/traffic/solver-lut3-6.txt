@@ -1,0 +1,11 @@
+# dataset: traffic
+# required-instructions: 6
+# check with: --dataset traffic --instructions 6 --lut3 --assume <this-file>
+T0: LUT3(0xb5, I0, I2, I4)
+T1: LUT3(0x74, I1, I3, I6)
+T2: LUT3(0x60, I4, I5, I6)
+T3: LUT3(0x02, I0, I4, T1)
+T4: LUT3(0xda, I3, I5, T3)
+T5: LUT3(0x45, T0, T2, T4)
+OUT0: T4
+OUT1: T5

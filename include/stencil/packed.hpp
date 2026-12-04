@@ -27,6 +27,10 @@ enum class InputEncoding {
     von_neumann,       // the center and the cells above, left, right and below it
     compressed_moore,  // 2-bit counts for the left, the middle and the right column, then the center
     compressed_fire,   // 1-bit left, 2-bit vertical and 1-bit right count, then the center
+    sides,             // Fluid: the cells below, above, right and left of the cell
+    block,             // Critters: the four cells of the block of the cell, see evaluate_cells()
+    line,              // Traffic: whether the step is odd, then the cell that the cars of the step come from, the
+                       // cell itself and the cell that they go to
 };
 
 STENCIL_HOST_DEVICE constexpr int state_bits(std::uint32_t states) {
@@ -41,8 +45,16 @@ STENCIL_HOST_DEVICE constexpr int input_count(InputEncoding encoding, int bits) 
     case InputEncoding::von_neumann: return 5 * bits;
     case InputEncoding::compressed_moore: return 6 + bits;
     case InputEncoding::compressed_fire: return 4 + bits;
+    case InputEncoding::sides:
+    case InputEncoding::block: return 4 * bits;
+    case InputEncoding::line: return 1 + 3 * bits;
     }
     return 0;
+}
+
+// A program computes the next state of the cell, or of the four cells of a block, in the order of its inputs.
+STENCIL_HOST_DEVICE constexpr int output_count(InputEncoding encoding, int bits) {
+    return encoding == InputEncoding::block ? 4 * bits : bits;
 }
 
 constexpr Automaton dataset_automaton(std::string_view dataset) {
@@ -53,6 +65,9 @@ constexpr Automaton dataset_automaton(std::string_view dataset) {
     if (dataset.starts_with("wire")) return Automaton::wire;
     if (dataset.starts_with("excitable")) return Automaton::excitable;
     if (dataset.starts_with("cyclic")) return Automaton::cyclic;
+    if (dataset == "fluid") return Automaton::fluid;
+    if (dataset == "critters") return Automaton::critters;
+    if (dataset == "traffic") return Automaton::traffic;
     throw std::invalid_argument("Unsupported dataset");
 }
 
@@ -60,6 +75,9 @@ constexpr InputEncoding dataset_encoding(std::string_view dataset) {
     if (dataset == "gol") return InputEncoding::compressed_moore;
     if (dataset == "fire") return InputEncoding::von_neumann;
     if (dataset == "fire-compressed") return InputEncoding::compressed_fire;
+    if (dataset == "fluid") return InputEncoding::sides;
+    if (dataset == "critters") return InputEncoding::block;
+    if (dataset == "traffic") return InputEncoding::line;
     return dataset.ends_with("-compressed") ? InputEncoding::compressed_moore : InputEncoding::moore;
 }
 
@@ -144,16 +162,19 @@ struct PackedView {
     Word tail_mask;          // the used bits of the last word of a row
     std::uint32_t last_bit;  // the position of the last cell of a row within its word
     bool wrap;
+    bool odd_step;           // whether the step is an odd one, see Parity
 };
 
+// A view for step `step` of a run.
 template <typename Word>
-PackedView<Word> packed_view(const PackedGrid<Word> &grid, const Word *input, Word *output, Border border) {
+PackedView<Word> packed_view(const PackedGrid<Word> &grid, const Word *input, Word *output, Border border,
+                             std::size_t step = 0) {
     const std::uint32_t last_bit = (grid.width - 1) % word_bits<Word>;
     const std::size_t words_per_row = grid.words_per_row();
     return {input, output, words_per_row * grid.height, static_cast<std::uint32_t>(words_per_row),
             static_cast<std::uint32_t>(grid.height),
             static_cast<Word>(static_cast<Word>(~Word{0}) >> (word_bits<Word> - 1 - last_bit)), last_bit,
-            border == Border::wrap};
+            border == Border::wrap, step % 2 != 0};
 }
 
 // Where the neighbors of the cells of one word are. Rows and words beyond the border are replaced by in-range ones;
@@ -170,6 +191,7 @@ struct WordStencil {
     Word left_mask;             // one if there is such a neighbor
     Word right_mask;
     Word output_mask;           // the used bits of the word
+    bool odd_row;               // whether the word is in an odd row
 };
 
 // `inner` promises that the word is neither the first nor the last one of its row, which makes the stencil of
@@ -198,6 +220,7 @@ STENCIL_HOST_DEVICE WordStencil<Word> word_stencil(const PackedView<Word> &view,
     stencil.left_mask = first && !view.wrap ? 0 : 1;
     stencil.right_mask = last && !view.wrap ? 0 : 1;
     stencil.output_mask = last ? view.tail_mask : ones;
+    stencil.odd_row = row % 2 != 0;
     return stencil;
 }
 
@@ -251,16 +274,44 @@ STENCIL_HOST_DEVICE Word matching_lanes(const Word *cell, const Word *target, in
     return match;
 }
 
+// The lanes of `first` where `lanes` is set, and those of `second` elsewhere.
+template <typename Word>
+STENCIL_HOST_DEVICE Word select_lanes(Word lanes, Word first, Word second) {
+    return static_cast<Word>((lanes & first) | (~lanes & second));
+}
+
 // Runs the program of a variant on the cells of every lane, given in the order of next_cell() as their bit planes.
+// `parity` is that of the step, of the row of the cells and of the column of the first lane. A word has an even
+// number of lanes, so the first lanes of all words are in even columns.
 template <typename Variant, typename Word>
-STENCIL_HOST_DEVICE void evaluate_cells(const Word (*cells)[variant_bits<Variant>], Word *outputs) {
+STENCIL_HOST_DEVICE void evaluate_cells(const Word (*cells)[variant_bits<Variant>], Word *outputs,
+                                        Parity parity = {}) {
     using Program = typename Variant::Program;
     constexpr int bits = variant_bits<Variant>;
     constexpr InputEncoding encoding = Variant::encoding;
     static_assert(Program::input_count == input_count(encoding, bits));
-    static_assert(Program::output_count == bits);
+    static_assert(Program::output_count == output_count(encoding, bits));
 
     Word inputs[Program::input_count];
+    if constexpr (encoding == InputEncoding::block) {
+        // The program takes the cells of a block, the top two and then the bottom two, and computes all four.
+        // Critters is the same rule for a mirrored block, so every lane passes its block mirrored with its own cell
+        // first, then the other cell of its row, the other one of its column and the opposite one, and takes the
+        // first output. The compiler drops what only the other outputs need. The choices are made of values and
+        // not of positions in `cells`, which would take the cells out of the registers of a GPU.
+        static_assert(bits == 1);
+        const Word left_lanes = static_cast<Word>(parity.column != parity.step ? 0xaaaaaaaaaaaaaaaaULL
+                                                                               : 0x5555555555555555ULL);
+        const bool bottom = parity.row != parity.step;
+        inputs[0] = cells[0][0];
+        inputs[1] = select_lanes(left_lanes, cells[5][0], cells[4][0]);
+        inputs[2] = bottom ? cells[2][0] : cells[7][0];
+        inputs[3] = select_lanes(left_lanes, bottom ? cells[3][0] : cells[8][0], bottom ? cells[1][0] : cells[6][0]);
+        Word next[4];
+        Program::template evaluate<Word>(inputs, next);
+        outputs[0] = next[0];
+        return;
+    }
     if constexpr (encoding == InputEncoding::moore) {
         for (int cell = 0; cell < 9; ++cell) {
             for (int plane = 0; plane < bits; ++plane) inputs[cell * bits + plane] = cells[cell][plane];
@@ -269,6 +320,19 @@ STENCIL_HOST_DEVICE void evaluate_cells(const Word (*cells)[variant_bits<Variant
         constexpr int positions[5]{0, 2, 4, 5, 7};
         for (int cell = 0; cell < 5; ++cell) {
             for (int plane = 0; plane < bits; ++plane) inputs[cell * bits + plane] = cells[positions[cell]][plane];
+        }
+    } else if constexpr (encoding == InputEncoding::sides) {
+        constexpr int positions[4]{7, 2, 5, 4};
+        for (int cell = 0; cell < 4; ++cell) {
+            for (int plane = 0; plane < bits; ++plane) inputs[cell * bits + plane] = cells[positions[cell]][plane];
+        }
+    } else if constexpr (encoding == InputEncoding::line) {
+        // The cars of an even step go from the left to the right, and those of an odd step from above to below.
+        inputs[0] = parity.step ? static_cast<Word>(~Word{0}) : Word{0};
+        for (int plane = 0; plane < bits; ++plane) {
+            inputs[1 + plane] = parity.step ? cells[2][plane] : cells[4][plane];
+            inputs[1 + bits + plane] = cells[0][plane];
+            inputs[1 + 2 * bits + plane] = parity.step ? cells[7][plane] : cells[5][plane];
         }
     } else {
         Word target[bits];
@@ -325,7 +389,7 @@ STENCIL_HOST_DEVICE void packed_step_word(const PackedView<Word> &view, const Wo
         }
     }
     Word outputs[bits];
-    evaluate_cells<Variant>(cells, outputs);
+    evaluate_cells<Variant>(cells, outputs, {view.odd_step, false, stencil.odd_row});
     for (int plane = 0; plane < bits; ++plane) {
         view.output[static_cast<std::size_t>(plane) * view.plane_words + stencil.rows[1] + stencil.word] =
             outputs[plane] & stencil.output_mask;
@@ -338,7 +402,7 @@ template <typename Variant, typename Word>
 [[gnu::flatten]] void evolve_packed(PackedGrid<Word> &grid, Border border, std::size_t iterations) {
     std::vector<Word> next(grid.words.size());
     for (std::size_t iteration = 0; iteration < iterations; ++iteration) {
-        const PackedView<Word> view = packed_view(grid, grid.words.data(), next.data(), border);
+        const PackedView<Word> view = packed_view(grid, grid.words.data(), next.data(), border, iteration);
         const std::uint32_t last = view.words_per_row - 1;
         for (std::uint32_t row = 0; row < view.height; ++row) {
             packed_step_word<Variant>(view, word_stencil(view, 0, row));

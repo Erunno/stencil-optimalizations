@@ -76,7 +76,8 @@ int main() {
         // The rules of the implementations, and the default ones for those that implement every rule.
         std::vector<Rule> rules;
         for (const auto automaton : {Automaton::life, Automaton::maze, Automaton::brian, Automaton::fire,
-                                     Automaton::wire, Automaton::excitable, Automaton::cyclic}) {
+                                     Automaton::wire, Automaton::excitable, Automaton::cyclic, Automaton::fluid,
+                                     Automaton::critters, Automaton::traffic}) {
             rules.push_back({automaton, default_states(automaton)});
         }
         for (const auto &implementation : implementations) {

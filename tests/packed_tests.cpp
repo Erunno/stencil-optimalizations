@@ -58,11 +58,11 @@ template <InputEncoding encoding, Automaton automaton, std::uint32_t states>
 struct Oracle {
     static constexpr int bits = state_bits(states);
     static constexpr int input_count = stencil::input_count(encoding, bits);
-    static constexpr int output_count = bits;
+    static constexpr int output_count = stencil::output_count(encoding, bits);
 
     template <typename Word>
     static void evaluate(const Word *inputs, Word *outputs) {
-        for (int plane = 0; plane < bits; ++plane) outputs[plane] = 0;
+        for (int output = 0; output < output_count; ++output) outputs[output] = 0;
         for (unsigned lane = 0; lane < word_bits<Word>; ++lane) {
             const auto value = [&](int start, int count) {
                 std::uint32_t result = 0;
@@ -71,8 +71,32 @@ struct Oracle {
                 }
                 return result;
             };
+            if constexpr (encoding == InputEncoding::block) {
+                // Each of the four cells of the block, with the other three where that cell has them.
+                for (int cell = 0; cell < 4; ++cell) {
+                    const bool right = cell % 2 != 0;
+                    const bool bottom = cell / 2 != 0;
+                    std::uint32_t cells[9]{};
+                    cells[0] = value(cell, 1);
+                    cells[right ? 4 : 5] = value(cell ^ 1, 1);
+                    cells[bottom ? 2 : 7] = value(cell ^ 2, 1);
+                    cells[bottom ? (right ? 1 : 3) : (right ? 6 : 8)] = value(cell ^ 3, 1);
+                    outputs[cell] |= static_cast<Word>(next_cell({automaton, states}, cells, {false, right, bottom}))
+                                     << lane;
+                }
+                continue;
+            }
             std::uint32_t cells[9]{};
-            if constexpr (encoding == InputEncoding::moore) {
+            Parity parity;
+            if constexpr (encoding == InputEncoding::sides) {
+                constexpr int positions[4]{7, 2, 5, 4};
+                for (int cell = 0; cell < 4; ++cell) cells[positions[cell]] = value(cell * bits, bits);
+            } else if constexpr (encoding == InputEncoding::line) {
+                parity.step = value(0, 1) != 0;
+                cells[parity.step ? 2 : 4] = value(1, bits);
+                cells[0] = value(1 + bits, bits);
+                cells[parity.step ? 7 : 5] = value(1 + 2 * bits, bits);
+            } else if constexpr (encoding == InputEncoding::moore) {
                 for (int cell = 0; cell < 9; ++cell) cells[cell] = value(cell * bits, bits);
             } else if constexpr (encoding == InputEncoding::von_neumann) {
                 constexpr int positions[5]{0, 2, 4, 5, 7};
@@ -101,7 +125,7 @@ struct Oracle {
                     fill({3, 5, 8}, value(4, 2));
                 }
             }
-            const auto next = next_cell({automaton, states}, cells);
+            const auto next = next_cell({automaton, states}, cells, parity);
             for (int plane = 0; plane < bits; ++plane) {
                 outputs[plane] |= static_cast<Word>((next >> plane) & 1U) << lane;
             }
@@ -177,11 +201,13 @@ void advance_tile(const TemporalView<Word> &view, std::uint32_t column, std::uin
     for (std::uint32_t lane = 0; lane < tile_threads; ++lane) threads[lane] = tile_thread(view, column, lane);
     std::vector<std::array<TileStage<Variant, Word>, tile_threads>> stages(view.steps);
     std::uint32_t row = first_tile_row(view, top);
+    std::uint32_t loaded = 0;
     for (std::uint32_t index = 0; index < rows + 2 * view.steps; ++index) {
         Word cells[tile_threads][bits];
         for (std::uint32_t lane = 0; lane < tile_threads; ++lane) {
             load_tile_row<Variant>(view, threads[lane], row, cells[lane]);
         }
+        loaded = loaded_tile_row(loaded, row);
         row = next_tile_row(view, row);
         for (std::uint32_t step = 0; step < view.steps; ++step) {
             Word planes[tile_threads][exchanged];
@@ -202,7 +228,8 @@ void advance_tile(const TemporalView<Word> &view, std::uint32_t column, std::uin
                 TileStage<Variant, Word> &stage = stages[step][lane];
                 const TileRow<Variant, Word> below =
                     tile_row<Variant>(cells[lane], planes[lane], left, right, threads[lane]);
-                step_tile_row<Variant>(stage.above, stage.at, below, cells[lane]);
+                step_tile_row<Variant>(stage.above, stage.at, below, cells[lane],
+                                       stage_parity(view.grid.odd_step, step, loaded));
                 for (int plane = 0; plane < bits; ++plane) cells[lane][plane] &= inside ? threads[lane].mask : Word{0};
                 stage.above = stage.at;
                 stage.at = below;
@@ -228,8 +255,8 @@ void check_temporal() {
             PackedGrid<Word> packed = pack_grid<Word>(grid, Variant::rule);
             std::vector<Word> next(packed.words.size());
             for (std::size_t remaining = iterations; remaining > 0;) {
-                const TemporalView<Word> view =
-                    temporal_view<Variant>(packed, packed.words.data(), next.data(), border, remaining, tile_rows);
+                const TemporalView<Word> view = temporal_view<Variant>(packed, packed.words.data(), next.data(), border,
+                                                                       remaining, tile_rows, iterations - remaining);
                 // The tiles run at once on a GPU, so each word must be stored by one of them.
                 std::vector<int> stored(view.grid.plane_words);
                 for (std::uint32_t top = 0; top < view.grid.height; top += view.tile_rows) {
@@ -316,6 +343,9 @@ int main() {
         check_variant<OracleVariant<InputEncoding::moore, Automaton::cyclic, 5>>();
         check_variant<OracleVariant<InputEncoding::compressed_moore, Automaton::cyclic, 5>>();
         check_variant<OracleVariant<InputEncoding::compressed_moore, Automaton::cyclic, 32>>();
+        check_variant<OracleVariant<InputEncoding::sides, Automaton::fluid, 16>>();
+        check_variant<OracleVariant<InputEncoding::block, Automaton::critters, 2>>();
+        check_variant<OracleVariant<InputEncoding::line, Automaton::traffic, 3>>();
 
         // The programs of this build, as registered and in the layouts of the GPU.
         for (const auto &implementation : cpu_implementations()) {

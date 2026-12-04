@@ -16,6 +16,9 @@ Automaton parse_automaton(std::string_view name) {
     if (name == "wire") return Automaton::wire;
     if (name == "excitable") return Automaton::excitable;
     if (name == "cyclic") return Automaton::cyclic;
+    if (name == "fluid") return Automaton::fluid;
+    if (name == "critters") return Automaton::critters;
+    if (name == "traffic") return Automaton::traffic;
     throw std::invalid_argument("Unknown automaton");
 }
 
@@ -28,6 +31,9 @@ std::string_view automaton_name(Automaton automaton) {
     case Automaton::wire: return "wire";
     case Automaton::excitable: return "excitable";
     case Automaton::cyclic: return "cyclic";
+    case Automaton::fluid: return "fluid";
+    case Automaton::critters: return "critters";
+    case Automaton::traffic: return "traffic";
     }
     throw std::invalid_argument("Unknown automaton");
 }
@@ -35,12 +41,15 @@ std::string_view automaton_name(Automaton automaton) {
 std::uint32_t default_states(Automaton automaton) {
     switch (automaton) {
     case Automaton::life:
-    case Automaton::maze: return 2;
-    case Automaton::brian: return 3;
+    case Automaton::maze:
+    case Automaton::critters: return 2;
+    case Automaton::brian:
+    case Automaton::traffic: return 3;
     case Automaton::fire:
     case Automaton::wire: return 4;
     case Automaton::excitable: return 8;
     case Automaton::cyclic: return 32;
+    case Automaton::fluid: return 16;
     }
     throw std::invalid_argument("Unknown automaton");
 }
@@ -72,7 +81,7 @@ void validate_grid(const Grid &grid, Rule rule) {
     }
 }
 
-void reference_step(const Grid &input, Grid &output, Rule rule, Border border) {
+void reference_step(const Grid &input, Grid &output, Rule rule, Border border, std::size_t step) {
     constexpr std::array<std::pair<int, int>, 9> offsets{{
         {0, 0}, {-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1},
     }};
@@ -96,7 +105,7 @@ void reference_step(const Grid &input, Grid &output, Rule rule, Border border) {
                 }
             }
             output.cells[static_cast<std::size_t>(row) * input.width + static_cast<std::size_t>(column)] =
-                next_cell(rule, neighbors);
+                next_cell(rule, neighbors, {step % 2 != 0, column % 2 != 0, row % 2 != 0});
         }
     }
 }
@@ -105,7 +114,7 @@ Grid evolve_reference(Grid grid, Rule rule, Border border, std::size_t iteration
     validate_grid(grid, rule);
     Grid output{grid.width, grid.height, std::vector<std::uint32_t>(grid.cells.size())};
     for (std::size_t iteration = 0; iteration < iterations; ++iteration) {
-        reference_step(grid, output, rule, border);
+        reference_step(grid, output, rule, border, iteration);
         grid.cells.swap(output.cells);
     }
     return grid;

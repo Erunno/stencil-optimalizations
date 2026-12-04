@@ -49,6 +49,25 @@ if("cyclic_five_circuit" IN_LIST STENCIL_PROGRAM_IDS)
   add_test(NAME stencil_benchmark_cyclic COMMAND stencil_bench --rule cyclic --states 5 --width 33 --height 3
            --iterations 3 --warmup 0 --runs 2 --impl cpu --impl cpu-packed32:cyclic-five/circuit --validate)
 endif()
+# The rules that depend on the parity of the step, and Critters on that of the column and the row as well: an odd
+# number of steps, rows of several words with a partial one, and both borders.
+if("fluid_circuit" IN_LIST STENCIL_PROGRAM_IDS AND "fluid_solver_lut3_5" IN_LIST STENCIL_PROGRAM_IDS)
+  add_test(NAME stencil_benchmark_fluid COMMAND stencil_bench --rule fluid --width 70 --height 6 --iterations 5
+           --warmup 0 --runs 1 --boundary wrap --impl cpu --impl cpu-packed64:fluid/circuit
+           --impl cpu-packed32:fluid/solver-lut3-5 --validate)
+endif()
+if("critters_solver_lut3_6" IN_LIST STENCIL_PROGRAM_IDS)
+  foreach(boundary IN ITEMS zero wrap)
+    add_test(NAME stencil_benchmark_critters_${boundary} COMMAND stencil_bench --rule critters --width 70
+             --height 6 --iterations 5 --warmup 0 --runs 1 --boundary ${boundary} --impl cpu
+             --impl cpu-packed32:critters/solver-lut3-6 --impl cpu-packed64:critters/solver-lut3-6 --validate)
+  endforeach()
+endif()
+if("traffic_solver_lut3_6" IN_LIST STENCIL_PROGRAM_IDS)
+  add_test(NAME stencil_benchmark_traffic COMMAND stencil_bench --rule traffic --width 70 --height 6 --iterations 5
+           --warmup 0 --runs 1 --boundary wrap --impl cpu --impl cpu-packed32:traffic/solver-lut3-6
+           --impl cpu-packed64:traffic/solver-lut3-6 --validate)
+endif()
 
 # Every GPU implementation against the rules. Skipped without a device.
 if(STENCIL_ENABLE_CUDA)

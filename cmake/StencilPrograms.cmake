@@ -35,8 +35,8 @@ foreach(group_file IN LISTS STENCIL_GROUPS)
   file(READ "${group_file}" group_json)
   string(JSON dataset GET "${group_json}" dataset)
   string(JSON states GET "${group_json}" states)
-  if(NOT dataset MATCHES "^(gol|life|maze|brian|fire|wire|excitable|cyclic)(-compressed)?$" OR
-     dataset STREQUAL "gol-compressed" OR NOT states MATCHES "^[0-9]+$")
+  if(NOT dataset MATCHES "^(gol|fluid|critters|traffic|(life|maze|brian|fire|wire|excitable|cyclic)(-compressed)?)$"
+     OR NOT states MATCHES "^[0-9]+$")
     message(FATAL_ERROR "Invalid dataset or state count in ${group_file}")
   endif()
   get_filename_component(group_dir "${group_file}" DIRECTORY)

@@ -29,14 +29,22 @@ inline constexpr std::uint32_t tile_threads = 32;
 template <typename Variant>
 inline constexpr int exchanged_planes = shared_counts<Variant> ? 1 : variant_bits<Variant>;
 
+// Whether the launches of all the stages have to start with an even step of the run, so that the compiler knows
+// which steps of a launch are odd ones. That takes the choice of the cells by the step out of the stages of
+// Traffic. Critters, which selects lanes by the step, measured the same either way (on an RTX 3060 Ti).
+template <typename Variant>
+inline constexpr bool even_launches = Variant::rule.automaton == Automaton::traffic;
+
 // The stages of the pipeline, which are the most steps of a launch. More of them make fewer launches go over the
 // grid, until they take more registers than a thread has: 8 stages are as good as more of them for the rules that
 // were measured (on an RTX 3060 Ti), and 160 registers are what the stages of the Cyclic rule with 32 states do
 // best with.
 template <typename Variant, typename Word>
 inline constexpr std::uint32_t temporal_stages = [] {
-    // What a stage keeps, see TileRow: two counts of two rows or three copies of the planes of two rows.
-    const int words = shared_counts<Variant> ? 6 + variant_bits<Variant> : 6 * variant_bits<Variant>;
+    // What a stage keeps, see TileRow: two counts of two rows or three copies of the planes of two rows. The
+    // cells at the sides of a cell are in two copies of its row and in one of the row above it.
+    const int words = shared_counts<Variant> ? 6 + variant_bits<Variant>
+                      : (Variant::encoding == InputEncoding::sides ? 4 : 6) * variant_bits<Variant>;
     const int stages = 160 / (words * static_cast<int>(sizeof(Word) / 4));
     return static_cast<std::uint32_t>(stages < 1 ? 1 : stages > 8 ? 8 : stages);
 }();
@@ -53,15 +61,16 @@ struct TemporalView {
     std::uint32_t first_row;   // the row that the first tile of a wrapped grid starts at
 };
 
-// A view for a launch of at most `steps` steps.
+// A view for a launch of at most `steps` steps, of which the first one is step `first_step` of the run.
 template <typename Variant, typename Word>
 TemporalView<Word> temporal_view(const PackedGrid<Word> &grid, const Word *input, Word *output, Border border,
-                                 std::size_t steps, std::uint32_t tile_rows = temporal_tile_rows) {
+                                 std::size_t steps, std::uint32_t tile_rows = temporal_tile_rows,
+                                 std::size_t first_step = 0) {
     if (grid.height > (std::uint32_t{1} << 31) || grid.words_per_row() > (std::uint32_t{1} << 30)) {
         throw std::overflow_error("The grid is too large for the temporal layout");
     }
     static_assert(temporal_stages<Variant, Word> <= word_bits<Word>);
-    const PackedView<Word> view = packed_view(grid, input, output, border);
+    const PackedView<Word> view = packed_view(grid, input, output, border, first_step);
     steps = std::min<std::size_t>(steps, temporal_stages<Variant, Word>);
     // The shared words must hold as many cells as there are steps. The last word of a row may hold fewer, so that
     // a tile takes the word next to it as well.
@@ -197,10 +206,22 @@ STENCIL_HOST_DEVICE TileRow<Variant, Word> tile_row(const Word *cells, const Wor
     return row;
 }
 
+// What a tile knows of the rows that it has loaded, for the rules that depend on the parity of a row: whether each
+// was an odd one, the last one in the lowest bit. loaded_tile_row() adds a row, and stage_parity() is the parity for
+// stage `step`, which does step `step` of the launch and computes the row that was loaded `step + 1` rows before the
+// last one. `odd_launch` is whether the first step of the launch is an odd step of the run.
+STENCIL_HOST_DEVICE constexpr std::uint32_t loaded_tile_row(std::uint32_t loaded, std::uint32_t row) {
+    return (loaded << 1) | (row & 1U);
+}
+
+STENCIL_HOST_DEVICE constexpr Parity stage_parity(bool odd_launch, std::uint32_t step, std::uint32_t loaded) {
+    return {odd_launch != (step % 2 != 0), false, ((loaded >> (step + 1)) & 1U) != 0};
+}
+
 // The next state of the cells of row `at`.
 template <typename Variant, typename Word>
 STENCIL_HOST_DEVICE void step_tile_row(const TileRow<Variant, Word> &above, const TileRow<Variant, Word> &at,
-                                       const TileRow<Variant, Word> &below, Word *outputs) {
+                                       const TileRow<Variant, Word> &below, Word *outputs, Parity parity = {}) {
     constexpr int bits = variant_bits<Variant>;
     if constexpr (shared_counts<Variant>) {
         // The program takes the counts of three columns of the neighborhood, and gets those of its rows. Both add
@@ -227,7 +248,7 @@ STENCIL_HOST_DEVICE void step_tile_row(const TileRow<Variant, Word> &above, cons
             cells[7][plane] = below.middle[plane];
             cells[8][plane] = below.right[plane];
         }
-        evaluate_cells<Variant>(cells, outputs);
+        evaluate_cells<Variant>(cells, outputs, parity);
     }
 }
 

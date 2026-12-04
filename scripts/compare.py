@@ -40,9 +40,10 @@ FIELDS = ["source", "rule", "states", "size", "width", "height", "iterations", "
 # Cellato's names of the rules that it shares with stencil_bench, and the bit planes of their states.
 CELLATO_RULES = {("life", 2): ("game-of-life", 1), ("maze", 2): ("maze", 1), ("brian", 3): ("brian", 2),
                  ("fire", 4): ("forest-fire", 2), ("wire", 4): ("wire", 2), ("excitable", 8): ("excitable", 3),
-                 ("cyclic", 32): ("cyclic", 5)}
+                 ("cyclic", 32): ("cyclic", 5), ("fluid", 16): ("fluid", 4), ("critters", 2): ("critters", 1),
+                 ("traffic", 3): ("traffic", 2)}
 # The tallest tiles of its temporal traverser with 64-bit words, by bit planes, and the steps to try with them.
-CELLATO_TILE_ROWS = {1: 64, 2: 32, 3: 32, 5: 16}
+CELLATO_TILE_ROWS = {1: 64, 2: 32, 3: 32, 4: 16, 5: 16}
 CELLATO_TEMPORAL_STEPS = (4, 5)
 
 

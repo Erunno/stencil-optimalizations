@@ -25,8 +25,9 @@ RunResult run_packed(const Grid &input, Rule, Border border, std::size_t iterati
     PackedGrid<Word> grid = pack_grid<Word>(input, Variant::rule);
     const Launch launch(grid.words_per_row(), grid.height, dim3(64, 4), 64);
     const double milliseconds =
-        iterate_on_device(grid.words, iterations, [&](const Word *from, Word *to, std::size_t) {
-            packed_kernel<Variant, Word><<<launch.grid, launch.block>>>(packed_view(grid, from, to, border));
+        iterate_on_device(grid.words, iterations, [&](const Word *from, Word *to, std::size_t remaining) {
+            packed_kernel<Variant, Word><<<launch.grid, launch.block>>>(
+                packed_view(grid, from, to, border, iterations - remaining));
             return 1;
         });
     return {unpack_grid(grid), milliseconds};

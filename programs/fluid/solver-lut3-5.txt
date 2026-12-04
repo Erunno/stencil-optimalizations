@@ -1,0 +1,13 @@
+# dataset: fluid
+# required-instructions: 5
+# check with: --dataset fluid --instructions 5 --lut3 --assume <this-file>
+# minimal: the solver refutes 4 lookup tables
+T0: LUT3(0x17, I1, I11, I14)
+T1: LUT3(0x4d, I1, I4, T0)
+T2: LUT3(0x71, I1, I4, T0)
+T3: LUT3(0x94, I1, I14, T2)
+T4: LUT3(0x92, I11, I14, T3)
+OUT0: T1
+OUT1: T2
+OUT2: T3
+OUT3: T4
