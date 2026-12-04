@@ -13,7 +13,7 @@ include(FetchContent)
 FetchContent_Declare(
   sat_synth
   GIT_REPOSITORY https://github.com/jiriklepl/SAT-synth.git
-  GIT_TAG        7ff6d6a5cffa1d8d717fbe1ebe423975280e357e
+  GIT_TAG        c1676e3aaa0b94ef95aff026b407942332ff6044
   EXCLUDE_FROM_ALL
 )
 set(BUILD_TESTING OFF)
