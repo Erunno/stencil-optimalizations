@@ -76,7 +76,8 @@ Each warmup and measurement run starts from the same grid. CPU times are taken w
 | `cuda-packed{32,64}:<program>` | Bit planes with one thread per word. A thread loads the words around its own. |
 | `cuda-warp{32,64}:<program>` | Bit planes with one thread per word, in which a thread loads only its own column of words and receives the neighbor counts of the adjacent columns from the adjacent threads of its warp. Offered for the programs that take neighbor counts, except Cyclic. |
 | `cuda-temporal{32,64}:<program>` | Bit planes with up to 8 steps per launch. A thread goes down the rows of its word and passes them through a pipeline with a stage per step, which it holds in registers, and gets the cells next to its word from the adjacent threads of its warp. |
-| `cuda-tile{32,64}:<program>` | Bit planes with up to 8 steps per launch, with the tile kept the other way: the kernel of [gol-revisited](#comparison-with-gol-revisited). The 8 warps of a block share a tile of 128 rows, a thread holds 16 rows of its word in registers and passes over them once per step, and the warps pass their first and last rows to each other through shared memory. Offered for Life and Maze programs that take neighbor counts. |
+| `cuda-tile{32,64}:<program>` | Bit planes with up to 8 steps per launch, with the tile kept the other way: the kernel of [gol-revisited](#comparison-with-gol-revisited). The 8 warps of a block share a tile of 128 rows, a thread holds 16 rows of its word in registers and passes over them once per step, and the warps pass their first and last rows to each other through shared memory. A thread counts the neighbors down its columns and gets the counts of the columns next to its word from the adjacent threads. Offered for the Life and Maze programs that take neighbor counts. |
+| `cuda-rowtile{32,64}:<program>` | The same tile with the counts of the temporal layout: along the rows, so that the adjacent threads exchange cells and not counts, and the count of a row serves the rows above and below it. |
 | `cuda-fujita64` | The multi-step Life kernel of Fujita, Nakano and Ito, as a reference: tiles of 64 x 64 cells with two rows per thread in registers, 8 steps per launch, and their Algorithm DOUBLE-WORD, which computes both rows at once. |
 
 The kernels with one step per launch load and store the whole grid for every step, and on a GPU that is what their time goes into, whatever the program is. The temporal layout takes that away, so that it is the layout in which the length of a program shows.
@@ -168,3 +169,29 @@ The other rows are there to compare with. The last two columns are the `lop3` in
 build/release/sat_synth_cpp --dataset gol --instructions 28 --assume programs/gol/circuit.txt \
   --post-process --post-process-score program-length,max-output-depth
 ```
+
+`gol/revisited-gates` is the program of 14 gates of gol-revisited, see [Comparison with gol-revisited](#comparison-with-gol-revisited): `gol/solver` with the left and the right count swapped and one XOR written as an OR.
+
+## Comparison with gol-revisited
+
+[gol-revisited](https://github.com/Erunno/gol-revisited) is a Game of Life benchmark with a temporal kernel of its own, `cuda_temporal_shuffle`. On an RTX PRO 6000 Blackwell with 32768 x 32768 cells, both that kernel and `cuda-temporal32` update a little over 30 * 10^12 cells per second, but they rank their variations differently: here a program of six lookup tables beats the programs of 14 gates by 8 to 10 % and 32-bit words beat 64-bit ones, and there neither shows. The reasons are in what the kernels execute, which `scripts/sass_counts.py --per-64-cells` and gol-revisited's `tools/sass_stats.py --loop` print in the same unit, the instructions of the hot loop per 64 cells and step. On sm_75, with `gol/solver-lut3` and `gol/solver` (the `lop3` instructions in parentheses):
+
+| Layout | 64-bit, tables | 64-bit, gates | 32-bit, tables | 32-bit, gates |
+| --- | --- | --- | --- | --- |
+| `cuda-temporal` | 49 (22) | 53 (26) | 49 (20) | 53 (25) |
+| `cuda-tile` | 46 (27) | 49 (28) | 54 (32) | 55 (32) |
+| `cuda-rowtile` | 32 (22) | 33 (23) | 32 (20) | 32 (21) |
+
+- **The programs.** A program of six tables is 6 `lop3` instructions per 32 cells and one of 14 gates is 8 after the compiler fused it. The inputs of both are counts, and in `cuda-tile` the count of the cells above and below a cell is made right before the program runs and used by nothing else. The compiler fuses the two gates of that count into a program of gates, but it cannot fuse anything into a table that has three inputs already, so both programs come to 8 instructions. The temporal layout keeps every count in a register from one row to the next, which leaves nothing to fuse, and the programs differ by what they are. `gol/revisited-gates` is gol-revisited's program of 14 gates, and `handwritten/gol-lut3` is the same six tables as its `column_sums_lop3`.
+- **The words.** The threads of `cuda-tile` exchange two bits of a count per word, which they pack into one value and unpack, about 4 `lop3` instructions and 6 shifts per word. That is twice as much per cell with 32-bit words, which makes 64-bit words the better ones there. The temporal layout exchanges the cells themselves, and holds two rows per stage: 64-bit words take 180 to 205 registers instead of 108, so that fewer warps fit a multiprocessor.
+- **The tile.** The pipeline of the temporal layout moves every row from stage to stage, about 13 register moves per 64 cells and step, which a tile that stays in its registers does not need. `cuda-rowtile` has neither the moves nor the packing.
+
+gol-revisited has the same three kernels on its branch `stencil-bench-comparison` (`cuda_temporal_stream`, `cuda_temporal_shuffle_rows` and `cuda_temporal_row_sums`) with `gol/solver` and `gol/solver-lut3` among its rules, and its `results/experiments/stencil_bench.sh` measures them. On an RTX 3060 Ti with 8192 x 8192 cells and 2400 steps, in 10^12 cells per second, with the wrapped border here and the dead one there:
+
+| Kernel | Here | gol-revisited |
+| --- | --- | --- |
+| rows streamed through stages (`cuda-temporal32`) | 4.7 with tables, 4.2 with gates | 3.8 and 3.3 |
+| tile with counts of columns (`cuda-tile64`) | 3.6 | 3.5 to 3.9 |
+| tile with counts of rows (`cuda-rowtile32`) | 5.2 | 4.8 to 5.9 |
+
+The kernels here lose 15 to 35 % with `--boundary zero` on this grid: the tiles at a zero border take the path that also serves partial words, and on a GPU that runs all the tiles of a launch at once, a launch takes as long as its slowest tiles. For a comparison with gol-revisited, whose border is always dead, the wrapped border on 32768 x 32768 cells is the closer match.

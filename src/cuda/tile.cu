@@ -50,13 +50,14 @@ inline constexpr bool supports_tile_layout = shared_counts<Variant> && variant_b
 // The rows that a tile stores in a launch of `steps` steps.
 STENCIL_HOST_DEVICE constexpr std::uint32_t stored_tile_rows(std::uint32_t steps) { return tile_block_rows - 2 * steps; }
 
-// The steps of a launch on the words of a thread. `plain` promises that all the cells of the tile are cells of the
-// grid and all its words are full, which leaves nothing to check after a step.
 // What the warps of a block pass to each other, as passed[set][value][warp][thread]: of the first and of the last
 // row of every warp, the row (values 0 and 2) or the two bits of its count (values 0, 1 and 2, 3). The two sets take
 // turns, so that a step needs one barrier.
 template <typename Word>
 using PassedRows = Word[4][tile_warps][warp_size];
+
+// The steps of a launch on the words of a thread. `plain` promises that all the cells of the tile are cells of the
+// grid and all its words are full, which leaves nothing to check after a step.
 
 template <typename Variant, typename Word, bool plain>
 __device__ __forceinline__ void tile_steps(const TemporalView<Word> &view, TileThread<Word> thread,
