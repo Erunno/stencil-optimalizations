@@ -9,7 +9,8 @@ configurations to choose from, here the program, the layout and the word size, a
 method:
 
   bit planes   one step per launch: cuda-packed{32,64} and cuda-warp{32,64}
-  temporal     several steps per launch: cuda-temporal{32,64}
+  temporal     several steps per launch: cuda-temporal{32,64} and, for Life and Maze, cuda-tile{32,64}
+               and cuda-rowtile{32,64}
 
 Each is reported for the programs that the solver project constructs without a search (circuit) and for those that
 its solver finds (solver). The tables of the rules list all the configurations, with the handwritten programs and
@@ -185,7 +186,7 @@ def summary_column(implementation):
         if implementation.startswith(prefix):
             return column
     layout, _, program = implementation.partition(":")
-    if layout.startswith("cuda-temporal"):
+    if layout.startswith(("cuda-temporal", "cuda-tile", "cuda-rowtile")):
         method = "temp"
     elif layout.startswith(("cuda-packed", "cuda-warp")):
         method = "bp"

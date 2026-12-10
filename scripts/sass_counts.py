@@ -46,7 +46,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_IMPLEMENTATIONS = ["cuda-temporal32:gol/*", "cuda-temporal32:handwritten/gol-lut3"]
 
 # The kernel templates and the source that defines each, by layout.
-KERNELS = {"packed": "packed.cu", "warp": "warp.cu", "temporal": "temporal.cu"}
+KERNELS = {"packed": "packed.cu", "warp": "warp.cu", "temporal": "temporal.cu", "tile": "tile.cu",
+           "rowtile": "tile.cu"}
 WORDS = {"unsigned int": "32", "unsigned long": "64"}
 # The classes of --per-64-cells, by opcode, with its first modifier where that tells a move or a shift from a
 # multiplication. They are the ones of tools/sass_stats.py --loop in the gol-revisited project.

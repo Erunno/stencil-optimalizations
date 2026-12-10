@@ -46,7 +46,7 @@ target_link_libraries(stencil_bench PRIVATE stencil_core)
 if(STENCIL_ENABLE_CUDA)
   find_package(CUDAToolkit REQUIRED)
   add_library(stencil_cuda src/cuda/implementations.cu src/cuda/naive.cu src/cuda/packed.cu src/cuda/warp.cu
-              src/cuda/temporal.cu src/cuda/fujita.cu)
+              src/cuda/temporal.cu src/cuda/tile.cu src/cuda/fujita.cu)
   target_compile_definitions(stencil_cuda PUBLIC STENCIL_HAS_CUDA)
   target_link_libraries(stencil_cuda PUBLIC stencil_core CUDA::cudart)
   target_link_libraries(stencil_bench PRIVATE stencil_cuda)

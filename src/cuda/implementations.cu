@@ -11,6 +11,7 @@ std::vector<Implementation> cuda_implementations() {
     add_packed(implementations);
     add_warp(implementations);
     add_temporal(implementations);
+    add_tile(implementations);
     add_fujita(implementations);
     return implementations;
 }

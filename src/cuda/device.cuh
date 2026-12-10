@@ -121,6 +121,7 @@ void add_naive(std::vector<Implementation> &implementations);     // naive.cu
 void add_packed(std::vector<Implementation> &implementations);    // packed.cu
 void add_warp(std::vector<Implementation> &implementations);      // warp.cu
 void add_temporal(std::vector<Implementation> &implementations);  // temporal.cu
+void add_tile(std::vector<Implementation> &implementations);      // tile.cu
 void add_fujita(std::vector<Implementation> &implementations);    // fujita.cu
 
 }  // namespace stencil
