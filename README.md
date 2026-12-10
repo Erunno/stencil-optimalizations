@@ -2,8 +2,6 @@
 
 `stencil_bench` compares scalar, bit-packed CPU, and bit-packed CUDA implementations of the Life/GoL, Maze, Brian, Fire, Wire, Excitable, Cyclic, Fluid, Critters, and Traffic cellular automata. Its bit-packed kernels are generated from boolean programs found by the [`sat_synth_cpp`](https://github.com/jiriklepl/SAT-synth) solver.
 
-The repository started as a collection of Game of Life experiments (tiling, temporal blocking, warp exchange, and kernels of related work). These are a separate project in [`gol-experiments/`](gol-experiments/README.md), and the rest of this document is about `stencil_bench`.
-
 ## Layout
 
 | Path | Contents |
@@ -20,7 +18,6 @@ The repository started as a collection of Game of Life experiments (tiling, temp
 | `tests/` | The rules against hand-checked cases, the layouts on the host and every GPU implementation against the rules, and small runs of `stencil_bench`. |
 | `scripts/compare.py` | The comparison of all GPU implementations on large grids, see [Comparison](#comparison). |
 | `scripts/sass_counts.py` | The registers of the GPU kernels and the instructions of their hot loops by kind (LOP3, shifts, shuffles, moves), from the build or compiled for another GPU with `--arch`, and per 64 cells and step with `--per-64-cells`. |
-| `gol-experiments/` | The original Game of Life experiment runner, `stencils`. |
 
 ## Build
 

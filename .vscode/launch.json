@@ -2,10 +2,10 @@
     "version": "0.2.0",
     "configurations": [
         {
-        "name": "Launch Stencils",
+        "name": "Launch stencil_bench",
         "type": "cppdbg",
         "request": "launch",
-        "program": "${workspaceFolder}/gol-experiments/build/src/stencils",
+        "program": "${workspaceFolder}/build/stencil_bench",
         "args": [],
         "stopAtEntry": false,
         "cwd": "${workspaceFolder}",
