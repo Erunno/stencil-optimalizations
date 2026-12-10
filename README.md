@@ -19,6 +19,7 @@ The repository started as a collection of Game of Life experiments (tiling, temp
 | `cmake/StencilPrograms.cmake` | Fetches the solver project and turns every program into a header. |
 | `tests/` | The rules against hand-checked cases, the layouts on the host and every GPU implementation against the rules, and small runs of `stencil_bench`. |
 | `scripts/compare.py` | The comparison of all GPU implementations on large grids, see [Comparison](#comparison). |
+| `scripts/sass_counts.py` | The registers of the GPU kernels and the instructions of their hot loops by kind (LOP3, shifts, shuffles, moves), from the build or compiled for another GPU with `--arch`, and per 64 cells and step with `--per-64-cells`. |
 | `gol-experiments/` | The original Game of Life experiment runner, `stencils`. |
 
 ## Build
@@ -148,3 +149,21 @@ Three datasets have inputs of their own, see `InputEncoding` in `include/stencil
 - `traffic` takes whether the step is odd, and then the bit planes of three cells: the one that the cars of the step come from, the cell itself, and the one that they go to. The kernel chooses these cells for the step.
 
 The bundled programs named `circuit` are gate networks constructed by the solver project without a search, and the ones named `solver-<instructions>` (and `gol/solver`) are results of the solver and its post-processor. `gol/human` is the solver project's `gol-human.txt`. The ones named `solver-lut3-<tables>` (and `gol/solver-lut3`) are programs of lookup tables: the results of the post-processor with `--lut3`, copied from the solver project's `outputs/<dataset>-lut3-<tables>.txt`. The groups `excitable` and `cyclic`, which take the bit planes of the neighbors, have only these, and so do `critters` and `traffic`. `fluid/circuit` is the solver project's handwritten circuit of 18 gates, `outputs/fluid-assum.txt`.
+
+The programs of `gol` that are named `solver-<score>` are what the post-processor makes of `gol/circuit` when it minimizes that score instead of the program length alone. The score is the value of `--post-process-score`, with `_` in place of the comma between a metric and its tie-breaker. Two of them are kept, the ones that the compiler turns into the fewest `lop3` instructions for a GPU; which one that is depends on the GPU:
+
+| Program | Instructions | Depth | XORs | `lop3` per row, sm_75 | sm_120 |
+| --- | --- | --- | --- | --- | --- |
+| `solver-max-output-depth` | 15 | 6 | 6 | 90 | 104 |
+| `solver-program-length_max-output-depth` | 14 | 6 | 7 | 106 | 96 |
+| `solver` | 14 | 6 | 6 | 98 | 104 |
+| `human` | 14 | 7 | 7 | 97 | 96 |
+| `revisited-gates` | 14 | 6 | 5 | 98 | 104 |
+| `solver-lut3` | 6 | 4 | | 81 | 80 |
+
+The other rows are there to compare with. The last two columns are the `lop3` instructions with which `cuda-temporal32` passes a row through its 8 stages, from `scripts/sass_counts.py` and its `--arch 120`; 32 of them are not the program's. For example, `solver-program-length_max-output-depth` is the output of
+
+```sh
+build/release/sat_synth_cpp --dataset gol --instructions 28 --assume programs/gol/circuit.txt \
+  --post-process --post-process-score program-length,max-output-depth
+```

@@ -1,0 +1,18 @@
+# The 14 gates of gol-revisited (column_rules::gates in its column_sums.hpp), with its inputs
+# l0 l1 m0 m1 r0 r1 s as I0 .. I6. It is gol/solver with the left and the right count swapped,
+# T1 written as an OR where the solver has an XOR, and the last two ANDs associated the other way.
+T0: AND(I2, I4)
+T1: OR(I3, T0)
+T2: OR(I1, I5)
+T3: XOR(I2, I4)
+T4: OR(I1, T1)
+T5: AND(I0, T3)
+T6: XOR(T1, T2)
+T7: XOR(I0, T3)
+T8: OR(I5, T5)
+T9: XOR(T5, T6)
+T10: XOR(T4, T8)
+T11: OR(I6, T7)
+T12: AND(T9, T10)
+T13: AND(T11, T12)
+OUT0: T13

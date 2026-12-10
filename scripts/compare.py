@@ -252,7 +252,7 @@ def report(path, output=sys.stdout):
         if not present:
             continue
         print(f"\nBest configuration of each method, {size} x {size} cells (bp: bit planes with one step per "
-              "launch, temp: temporal layout)", file=output)
+              "launch, temp: several steps per launch)", file=output)
         for title, with_baseline in (("picoseconds per cell update", False), ("speedup over the baseline", True)):
             print(f"\n{title:28s}" + "".join(f"{column:>14s}" for column in ["baseline"] + present), file=output)
             speedups = collections.defaultdict(list)
